@@ -2258,7 +2258,7 @@ Two FoV shapes are supported:
   ``n_roll_samples`` angles and the constraint is violated only if every
   sampled roll has a star inside the polygon.
 
-.. py:class:: BrightStarConstraint(stars, *, fov_radius=None, fov_polygon=None, roll_deg=None)
+.. py:class:: BrightStarConstraint(stars, *, fov_radius=None, fov_polygon=None, roll_deg=None, min_stars=1)
 
    :param list stars: Stars to avoid as a list of ``(ra_deg, dec_deg)`` pairs (ICRS/J2000, required).
    :param float fov_radius: Circular FoV radius in degrees (0–180). Mutually exclusive with ``fov_polygon``.
@@ -2268,6 +2268,9 @@ Two FoV shapes are supported:
    :param float roll_deg: Fixed :ref:`spacecraft-roll` in degrees.
        ``None`` (default) sweeps all roll angles - the constraint is violated only
        when no clear roll exists.  Only meaningful with ``fov_polygon``.
+   :param int min_stars: Number of stars that must be inside the FoV for a
+       violation (default 1). For a roll sweep, the constraint is violated
+       only when every sampled roll has that many stars inside the polygon.
 
    **Attributes:**
 
@@ -2276,6 +2279,7 @@ Two FoV shapes are supported:
    - ``fov_radius``: Circular FoV radius in degrees (or ``None``)
    - ``fov_polygon``: Polygon vertices in instrument frame (or ``None``)
    - ``roll_deg``: Fixed roll angle (or ``None`` for roll sweep)
+   - ``min_stars``: Number of stars inside the FoV that gives a violation
 
    **Coordinate frame for polygon vertices:**
 
