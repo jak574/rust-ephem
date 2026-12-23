@@ -2331,16 +2331,24 @@ impl PyConstraint {
     ///     n_roll_samples (int, optional): Number of roll angles to sweep uniformly over
     ///         [0°, 360°). Default 360 (1° resolution).
     ///     apparent (bool, optional): Measure apparent rather than geometric angles.
+    ///     tolerance_deg (float, optional): With ``None`` (the default) the ends are the sampled rolls
+    ///         described above. With a positive value, each end next to a violated
+    ///         sample is bisected between that sample and the satisfied one until it is
+    ///         known to within this many degrees, and the satisfied side is returned,
+    ///         so every end is still a satisfied roll. The lower end of a range starting
+    ///         at 0° is not refined, and a full circle or an empty result is unchanged.
+    ///         An island or gap narrower than the sampling step can still be missed.
     ///
     /// Returns:
     ///     list[tuple[float, float]]: Contiguous ``(min_deg, max_deg)`` intervals of valid
     ///     roll angles. Empty list if no roll is valid.
     ///
     /// Raises:
-    ///     ValueError: If time is outside the sampled ephemeris range.
+    ///     ValueError: If time is outside the sampled ephemeris range, or tolerance_deg is not
+    ///         positive and finite.
     ///     TypeError: If ephemeris type is not supported.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=false))]
+    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=false, tolerance_deg=None))]
     fn roll_range(
         &self,
         py: Python,
@@ -2350,51 +2358,97 @@ impl PyConstraint {
         target_dec: f64,
         n_roll_samples: usize,
         apparent: bool,
+        tolerance_deg: Option<f64>,
     ) -> PyResult<Vec<(f64, f64)>> {
         if n_roll_samples == 0 {
             return Ok(Vec::new());
+        }
+        if tolerance_deg.is_some_and(|tolerance| !tolerance.is_finite() || tolerance <= 0.0) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "tolerance_deg must be a positive finite number",
+            ));
         }
 
         let bound = ephemeris.bind(py);
         let step = 360.0_f64 / n_roll_samples as f64;
         let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
-        let target_ras = vec![target_ra; n_roll_samples];
-        let target_decs = vec![target_dec; n_roll_samples];
 
-        // One row per roll, evaluated as `in_constraint` evaluates a fixed
-        // `target_roll`, so every roll-dependent leaf sees the candidate roll.
-        let violated: Vec<bool> =
-            self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
+        self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
+            // One row per roll, evaluated as `in_constraint` evaluates a fixed
+            // `target_roll`, so every roll-dependent leaf sees the candidate roll.
+            let violated_at = |rolls: &[f64]| -> PyResult<Vec<bool>> {
                 let mask = self.mask_rows(
                     ephem_ref,
                     indices.as_deref(),
-                    &target_ras,
-                    &target_decs,
-                    Some(&rolls),
+                    &vec![target_ra; rolls.len()],
+                    &vec![target_dec; rolls.len()],
+                    Some(rolls),
                     1,
                     apparent,
                 )?;
                 Ok(mask.column(0).to_vec())
-            })?;
+            };
+            let violated = violated_at(&rolls)?;
 
-        // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.
-        let mut intervals: Vec<(f64, f64)> = Vec::new();
-        let mut i = 0;
-        while i < n_roll_samples {
-            if violated[i] {
+            // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.
+            let mut intervals: Vec<(f64, f64)> = Vec::new();
+            // (interval, is upper end, satisfied roll, violated roll) of each end
+            // that has a violated sample next to it.
+            let mut brackets: Vec<(usize, bool, f64, f64)> = Vec::new();
+            let mut i = 0;
+            while i < n_roll_samples {
+                if violated[i] {
+                    i += 1;
+                    continue;
+                }
+                let lo = i as f64 * step;
+                // The sweep starts at 0, so a range is never extended below it.
+                if i > 0 {
+                    brackets.push((intervals.len(), false, lo, lo - step));
+                }
+                while i + 1 < n_roll_samples && !violated[i + 1] {
+                    i += 1;
+                }
+                let hi = i as f64 * step;
+                // The sample after the last one is the first, at 360.
+                if violated[(i + 1) % n_roll_samples] {
+                    brackets.push((intervals.len(), true, hi, hi + step));
+                }
+                intervals.push((lo, hi));
                 i += 1;
-                continue;
             }
-            let lo = i as f64 * step;
-            while i + 1 < n_roll_samples && !violated[i + 1] {
-                i += 1;
-            }
-            let hi = i as f64 * step;
-            intervals.push((lo, hi));
-            i += 1;
-        }
 
-        Ok(intervals)
+            if let Some(tolerance) = tolerance_deg {
+                // Every bracket starts one step wide and halves together.
+                let mut width = step;
+                while width > tolerance && !brackets.is_empty() {
+                    let middles: Vec<f64> = brackets
+                        .iter()
+                        .map(|&(_, _, satisfied, violated)| 0.5 * (satisfied + violated))
+                        .collect();
+                    for (bracket, (middle, violated)) in brackets
+                        .iter_mut()
+                        .zip(middles.iter().zip(violated_at(&middles)?))
+                    {
+                        if violated {
+                            bracket.3 = *middle;
+                        } else {
+                            bracket.2 = *middle;
+                        }
+                    }
+                    width *= 0.5;
+                }
+                for (interval, upper, satisfied, _) in brackets {
+                    if upper {
+                        intervals[interval].1 = satisfied;
+                    } else {
+                        intervals[interval].0 = satisfied;
+                    }
+                }
+            }
+
+            Ok(intervals)
+        })
     }
 
     /// Evaluate constraint for a moving body (varying RA/Dec over time)

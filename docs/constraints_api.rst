@@ -910,7 +910,7 @@ Evaluation Methods
       results = constraint.in_constraint(times_array, ephem, 83.63, 22.01)
       # Returns: [bool, bool, bool]
 
-.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False)
+.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False, tolerance_deg=None)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -943,9 +943,18 @@ Evaluation Methods
       Default 360 (1° resolution).
    :param bool apparent: Measure apparent rather than geometric angles, exactly as
       ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
+   :param tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+      described above. With a positive value, each end next to a violated
+      sample is bisected between that sample and the satisfied one until it is
+      known to within this many degrees, and the satisfied side is returned,
+      so every end is still a satisfied roll. The lower end of a range starting
+      at 0° is not refined, and a full circle or an empty result is unchanged.
+      An island or gap narrower than the sampling step can still be missed.
+   :type tolerance_deg: float or None
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
+   :raises ValueError: If ``tolerance_deg`` is not positive and finite
 
    **Example:**
 
@@ -958,6 +967,13 @@ Evaluation Methods
       # e.g. [(12.0, 47.0), (193.0, 228.0)]
       for lo, hi in ranges:
           print(f"Valid rolls: {lo:.1f}° – {hi:.1f}°")
+
+      # Range ends located to a millidegree rather than to the 1° sampling
+      ranges = constraint.roll_range(
+          ephem.timestamp[0], ephem,
+          target_ra=83.63, target_dec=22.01,
+          tolerance_deg=0.001,
+      )
 
 .. py:method:: Constraint.instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
 
@@ -3089,7 +3105,7 @@ take a ``datetime`` only.
              for a single time, or a list of bools for multiple times.
    :rtype: bool or list[bool]
 
-.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False)
+.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False, tolerance_deg=None)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -3122,9 +3138,18 @@ take a ``datetime`` only.
       Default 360 (1° resolution).
    :param bool apparent: Measure apparent rather than geometric angles, exactly as
       ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
+   :param tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+      described above. With a positive value, each end next to a violated
+      sample is bisected between that sample and the satisfied one until it is
+      known to within this many degrees, and the satisfied side is returned,
+      so every end is still a satisfied roll. The lower end of a range starting
+      at 0° is not refined, and a full circle or an empty result is unchanged.
+      An island or gap narrower than the sampling step can still be missed.
+   :type tolerance_deg: float or None
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
+   :raises ValueError: If ``tolerance_deg`` is not positive and finite
 
 .. py:method:: instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, target_roll=None, apparent=False)
 

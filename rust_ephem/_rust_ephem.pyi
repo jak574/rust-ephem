@@ -1316,6 +1316,7 @@ class Constraint:
         target_dec: float,
         n_roll_samples: int = 360,
         apparent: bool = False,
+        tolerance_deg: float | None = None,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals where the constraint is satisfied.
 
@@ -1348,13 +1349,21 @@ class Constraint:
                 Default 360 (1° resolution).
             apparent: Measure apparent rather than geometric angles, as
                 ``in_constraint(..., apparent=True)`` does.
+            tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+                described above. With a positive value, each end next to a violated
+                sample is bisected between that sample and the satisfied one until it is
+                known to within this many degrees, and the satisfied side is returned,
+                so every end is still a satisfied roll. The lower end of a range starting
+                at 0° is not refined, and a full circle or an empty result is unchanged.
+                An island or gap narrower than the sampling step can still be missed.
 
         Returns:
             List of (min_deg, max_deg) tuples for each contiguous valid roll interval.
             Empty list if no roll is valid.
 
         Raises:
-            ValueError: If time is not found in the ephemeris.
+            ValueError: If time is not found in the ephemeris, or tolerance_deg is
+                not positive and finite.
             TypeError: If ephemeris type is not supported.
         """
 

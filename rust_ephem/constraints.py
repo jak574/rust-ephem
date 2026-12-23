@@ -1431,6 +1431,7 @@ class RustConstraintMixin(BaseModel):
         target_dec: float,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        tolerance_deg: float | None = None,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals (degrees) where the constraint is satisfied.
 
@@ -1456,17 +1457,34 @@ class RustConstraintMixin(BaseModel):
             apparent: Measure angles as the observer sees them rather than
                 geometrically, exactly as ``in_constraint(..., apparent=True)``
                 does. The default, ``False``, keeps the geometric convention.
+            tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+                described above. With a positive value, each end next to a violated
+                sample is bisected between that sample and the satisfied one until it is
+                known to within this many degrees, and the satisfied side is returned,
+                so every end is still a satisfied roll. The lower end of a range starting
+                at 0° is not refined, and a full circle or an empty result is unchanged.
+                An island or gap narrower than the sampling step can still be missed.
 
         Returns:
             List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
             Empty list if no roll is valid.
+
+        Raises:
+            ValueError: If ``n_roll_samples`` is not positive, or ``tolerance_deg``
+                is not positive and finite.
         """
         if n_roll_samples <= 0:
             raise ValueError("n_roll_samples must be a positive integer")
         return cast(
             list[tuple[float, float]],
             self._get_cached_rust_constraint().roll_range(
-                time, ephemeris, target_ra, target_dec, n_roll_samples, apparent
+                time,
+                ephemeris,
+                target_ra,
+                target_dec,
+                n_roll_samples,
+                apparent,
+                tolerance_deg,
             ),
         )
 
