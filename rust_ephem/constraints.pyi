@@ -298,9 +298,18 @@ class RustConstraintMixin(BaseModel):
         spice_kernel: str | None = None,
         target_roll: float | None = None,
         apparent: bool = False,
+        target_rolls: Sequence[float | None] | None = None,
+        n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
     ) -> MovingVisibilityResult:
         """
         Evaluate constraint for a moving body (varying RA/Dec over time).
+
+        Roll:
+            ``target_roll`` holds one spacecraft roll over the whole track;
+            ``target_rolls`` gives one per sample. A sample without a roll on a
+            roll-dependent constraint sweeps ``n_roll_samples`` rolls and is
+            violated only if it is violated at every roll, as in
+            ``evaluate_elementwise``.
 
         Performance:
             The constraint evaluation itself is highly optimized (~0.3 µs per timestamp).

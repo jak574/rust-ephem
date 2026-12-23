@@ -1377,6 +1377,8 @@ class Constraint:
         use_horizons: bool = False,
         spice_kernel: str | None = None,
         apparent: bool = False,
+        target_rolls: list[float | None] | None = None,
+        n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
     ) -> MovingBodyResult:
         """
         Evaluate constraint for a moving body (varying RA/Dec over time).
@@ -1397,6 +1399,10 @@ class Constraint:
             body: Body identifier (NAIF ID or name like "Jupiter", "90004910")
             use_horizons: If True, query JPL Horizons for body positions (default: False)
             spice_kernel: Path or URL to a SPICE kernel file for body positions.
+            target_rolls: Spacecraft roll in degrees of each sample of the track;
+                ``None`` entries (or ``target_rolls=None``) sweep ``n_roll_samples``
+                rolls for roll-dependent constraints, as in ``evaluate_elementwise``.
+            n_roll_samples: Roll angles swept in the free-roll case.
 
         Returns:
             MovingBodyResult containing:
