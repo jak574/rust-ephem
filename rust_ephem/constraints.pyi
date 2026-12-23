@@ -6,7 +6,7 @@ using Pydantic. These models can be serialized to/from JSON and used
 to configure the Rust constraint evaluators.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -605,3 +605,10 @@ ConstraintConfig: TypeAlias = (
 )
 CombinedConstraintConfig: TypeAdapter[ConstraintConfig]
 ConstraintListConfig: TypeAdapter[list[ConstraintConfig]]
+
+def visibility_windows_from_flags(
+    times: Sequence[datetime] | npt.NDArray[np.datetime64] | Time,
+    visible: npt.ArrayLike,
+    causes: Mapping[str, npt.ArrayLike] | None = None,
+) -> list[VisibilityWindowResult]:
+    """Find the visibility windows of per-sample visibility flags."""

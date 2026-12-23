@@ -10,7 +10,9 @@
 /// Constraints operate on ephemeris data and target coordinates to produce
 /// time-based violation windows.
 use crate::utils::parallel::should_parallelize;
-use crate::utils::time_utils::{python_datetime_to_utc, utc_to_python_datetime};
+use crate::utils::time_utils::{
+    python_datetime_to_utc, python_datetimes_to_utc, utc_to_python_datetime,
+};
 use chrono::{DateTime, Utc};
 use ndarray::Array2;
 use pyo3::prelude::*;
@@ -227,6 +229,43 @@ impl VisibilityWindow {
         let duration = end_dt.signed_duration_since(start_dt);
         Ok(duration.num_seconds() as f64)
     }
+}
+
+/// The visibility windows of per-sample `visible` flags at `times`, each with the
+/// index of its first and last sample. The windows carry no causes.
+#[pyfunction]
+#[pyo3(name = "_visibility_windows_from_flags")]
+pub fn visibility_windows_from_flags(
+    py: Python,
+    times: &Bound<PyAny>,
+    visible: Vec<bool>,
+) -> PyResult<Vec<(usize, usize, VisibilityWindow)>> {
+    let times = python_datetimes_to_utc(times)?;
+    if times.len() != visible.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "times and visible must have the same length, got {} and {}",
+            times.len(),
+            visible.len()
+        )));
+    }
+    if times.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "times must be in increasing order",
+        ));
+    }
+    let violated: Vec<bool> = visible.iter().map(|flag| !flag).collect();
+    visible_runs(&violated)
+        .into_iter()
+        .map(|(first, last)| {
+            let window = VisibilityWindow {
+                start_time: utc_to_python_datetime(py, &times[first])?,
+                end_time: utc_to_python_datetime(py, &times[last])?,
+                start_cause: None,
+                end_cause: None,
+            };
+            Ok((first, last, window))
+        })
+        .collect()
 }
 
 /// Result of constraint evaluation containing all violations

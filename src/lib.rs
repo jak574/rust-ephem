@@ -385,6 +385,10 @@ fn _rust_ephem(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MovingBodyResult>()?;
     m.add_class::<ElementwiseResult>()?;
     m.add_class::<GridResult>()?;
+    m.add_function(wrap_pyfunction!(
+        constraints::core::visibility_windows_from_flags,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(init_planetary_ephemeris, m)?)?;
     m.add_function(wrap_pyfunction!(download_planetary_ephemeris, m)?)?;
     m.add_function(wrap_pyfunction!(ensure_planetary_ephemeris, m)?)?;

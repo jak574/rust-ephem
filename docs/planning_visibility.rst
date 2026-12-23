@@ -209,6 +209,36 @@ included for completeness, but it's not obvious how this would be used in practi
    # This is less common but useful for mutually exclusive conditions
 
 
+Adding Your Own Conditions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A condition the library does not model (an instrument outage, a weather
+forecast) can be combined with a result sample by sample.
+``visibility_windows_from_flags`` then builds the windows of the combined
+flags by the same rule as ``result.visibility``:
+
+.. code-block:: python
+
+   import numpy as np
+   from rust_ephem import visibility_windows_from_flags
+
+   result = sun_constraint.evaluate(ephem, target_ra, target_dec)
+   blocked = np.asarray(result.constraint_array)   # True = violated
+   outage = np.zeros(len(blocked), dtype=bool)     # True = instrument unavailable
+   outage[100:160] = True
+
+   windows = visibility_windows_from_flags(
+       result.timestamps,
+       ~blocked & ~outage,
+       causes={"sun": blocked, "outage": outage},
+   )
+   for window in windows:
+       print(window.start_time, window.start_cause, "->", window.end_time, window.end_cause)
+
+With ``causes``, ``start_cause`` names the rules violated at the sample just
+before the window and ``end_cause`` those violated at the sample just after it;
+both are ``None`` at the edges of the period.
+
 Spacecraft Observation Planning
 -------------------------------
 

@@ -3703,6 +3703,47 @@ Information about a specific constraint violation time window.
           print(f"  Severity: {violation.max_severity:.2f}")
           print(f"  Description: {violation.description}")
 
+Windows from Flags
+^^^^^^^^^^^^^^^^^^
+
+.. py:function:: visibility_windows_from_flags(times, visible, causes=None)
+
+   Find the visibility windows of per-sample visibility flags, by the rule of
+   ``evaluate()``: each run of consecutive visible samples is a window from its
+   first to its last sample, and a run of one sample is a window of zero
+   duration. Use it to get windows in the library's form after combining a
+   result with conditions of your own.
+
+   :param times: Sample times in increasing order: a sequence of datetimes, a
+      ``datetime64`` array or an astropy ``Time``
+   :param visible: One boolean per time, True where the target is visible
+   :param causes: Optional mapping from a cause name to one boolean per time,
+      True where that rule is violated
+   :returns: The windows in time order. With ``causes``, ``start_cause`` lists
+      the names violated at the sample just before the window and ``end_cause``
+      those violated at the sample just after it, in mapping order (an empty
+      list if none is); each is ``None`` where the window touches the edge of
+      the period. Both are ``None`` without ``causes``.
+   :rtype: list[VisibilityWindowResult]
+   :raises ValueError: If the lengths differ or ``times`` is not increasing
+
+   .. code-block:: python
+
+      import numpy as np
+      from rust_ephem import visibility_windows_from_flags
+
+      result = constraint.evaluate(ephem, target_ra=83.63, target_dec=22.01)
+      blocked = np.asarray(result.constraint_array)  # True = violated
+      windows = visibility_windows_from_flags(
+          result.timestamps,
+          ~blocked & ~outage,
+          causes={"constraint": blocked, "outage": outage},
+      )
+
+   Unlike the ``start_cause``/``end_cause`` of ``result.visibility``, which name
+   the leaf constraints whose state *changed* at the boundary, these name the
+   rules that are *violated* at the neighbouring sample.
+
 VisibilityWindow
 ^^^^^^^^^^^^^^^^
 

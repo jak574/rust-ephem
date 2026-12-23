@@ -9,7 +9,7 @@ to configure the Rust constraint evaluators.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -36,6 +36,9 @@ import rust_ephem
 
 from ._rust_ephem import ConstraintResult as _RustConstraintResult
 from ._rust_ephem import ElementwiseResult, GridResult, RouteResult, _mounting_angles
+from ._rust_ephem import (
+    _visibility_windows_from_flags as _native_windows_from_flags,
+)
 from .ephemeris import Ephemeris
 
 if TYPE_CHECKING:
@@ -3786,3 +3789,62 @@ class MovingVisibilityResult(BaseModel):
         "ConstraintResult.cause_value_keys for why this can't be derived by "
         "string-matching a prefix.",
     )
+
+
+def visibility_windows_from_flags(
+    times: Sequence[datetime] | npt.NDArray[np.datetime64] | Time,
+    visible: npt.ArrayLike,
+    causes: Mapping[str, npt.ArrayLike] | None = None,
+) -> list[VisibilityWindowResult]:
+    """Find the visibility windows of per-sample visibility flags.
+
+    The windows are built by the rule of :meth:`evaluate`: each run of
+    consecutive visible samples is a window from its first to its last sample,
+    and a run of one sample is a window of zero duration. Use it to get windows
+    in the library's form after combining a result with conditions of your own.
+
+    Args:
+        times: Sample times in increasing order (datetimes, a ``datetime64``
+            array or an astropy ``Time``).
+        visible: One boolean per time, True where the target is visible.
+        causes: Optional mapping from a cause name to one boolean per time,
+            True where that rule is violated.
+
+    Returns:
+        The windows in time order. With ``causes``, ``start_cause`` lists the
+        names violated at the sample just before the window and ``end_cause``
+        those violated at the sample just after it, in mapping order; each is
+        None where the window touches the edge of the period. Both are None
+        without ``causes``.
+
+    Raises:
+        ValueError: If the lengths differ or ``times`` is not increasing.
+    """
+    flags = np.asarray(visible, dtype=bool)
+    if flags.ndim != 1:
+        raise ValueError("visible must be one-dimensional")
+    violated = {
+        name: np.asarray(mask, dtype=bool) for name, mask in (causes or {}).items()
+    }
+    for name, mask in violated.items():
+        if mask.shape != flags.shape:
+            raise ValueError(
+                f"causes[{name!r}] must have one value per time, got shape "
+                f"{mask.shape} for {flags.size} times"
+            )
+
+    def violated_at(index: int) -> list[str] | None:
+        if causes is None or not 0 <= index < flags.size:
+            return None
+        return [name for name, mask in violated.items() if mask[index]]
+
+    return [
+        VisibilityWindowResult(
+            start_time=window.start_time,
+            end_time=window.end_time,
+            duration_seconds=window.duration_seconds,
+            start_cause=violated_at(first - 1),
+            end_cause=violated_at(last + 1),
+        )
+        for first, last, window in _native_windows_from_flags(times, flags.tolist())
+    ]

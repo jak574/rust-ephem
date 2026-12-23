@@ -5541,6 +5541,13 @@ def fetch_tle(
         ValueError: If no valid TLE source is specified or fetching fails
     """
 
+def _visibility_windows_from_flags(
+    times: Sequence[datetime] | npt.NDArray[np.datetime64] | Time,
+    visible: list[bool],
+) -> list[tuple[int, int, VisibilityWindow]]:
+    """The visibility windows of per-sample visible flags, each with the index
+    of its first and last sample. The windows carry no causes."""
+
 class RouteResult:
     @property
     def violated(self) -> bool: ...

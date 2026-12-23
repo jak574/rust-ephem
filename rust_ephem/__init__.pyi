@@ -214,6 +214,9 @@ from rust_ephem.constraints import (
 from rust_ephem.constraints import (
     XorConstraint as XorConstraint,
 )
+from rust_ephem.constraints import (
+    visibility_windows_from_flags as visibility_windows_from_flags,
+)
 
 # Re-export from ephemeris
 from .ephemeris import (
@@ -349,5 +352,6 @@ __all__ = [
     "position_angle",
     "radec_to_unit_vector",
     "unit_vector_to_radec",
+    "visibility_windows_from_flags",
     "write_constraint_toml",
 ]
