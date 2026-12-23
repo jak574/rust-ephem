@@ -208,6 +208,75 @@ def test_nearest_star_values_across_tiles(
 
 
 @requires_gpu
+def test_catalogue_readbacks_preserve_target_order(
+    ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 16,384 stars give 8,192 targets per dispatch. Include two full
+    # dispatches and a partial one with distinct hits on both boundaries.
+    rng = np.random.default_rng(93)
+    stars = list(
+        zip(rng.uniform(0, 360, 16384).tolist(), rng.uniform(-80, 80, 16384).tolist())
+    )
+    rule = re.BrightStarConstraint(stars=stars, fov_radius=0.1)
+    ra = rng.uniform(0, 360, 16_389).tolist()
+    dec = rng.uniform(-80, 80, len(ra)).tolist()
+    for i in [8191, 8192, 16383, 16384]:
+        ra[i], dec[i] = stars[i % len(stars)]
+    with monkeypatch.context() as cpu:
+        cpu.setenv("RUST_EPHEM_GPU", "0")
+        expected = rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=[0])
+        nearest = rule.evaluate_grid(ground_ephemeris, ra, dec, indices=[0])
+    actual = rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=[0])
+    np.testing.assert_array_equal(actual, expected)
+    grid = rule.evaluate_grid(ground_ephemeris, ra, dec, indices=[0])
+    key = "nearest_bright_star_angle_deg"
+    np.testing.assert_array_equal(
+        grid.constraint_values[key], nearest.constraint_values[key]
+    )
+
+
+@requires_gpu
+def test_mask_epoch_tiles_and_partial_word(
+    ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first tile occupies only part of each output row. The second
+    # contains three epochs and must use the matching global epoch indices.
+    indices = [3, 1, 0, 4] * 16_384 + [2, 4, 1]
+    ra = np.linspace(0, 360, 65, endpoint=False).tolist()
+    dec = np.linspace(-75, 75, len(ra)).tolist()
+    rule = re.SunConstraint(min_angle=40) | re.MoonConstraint(min_angle=35)
+    with monkeypatch.context() as cpu:
+        cpu.setenv("RUST_EPHEM_GPU", "0")
+        expected = rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=indices)
+    actual = rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=indices)
+    np.testing.assert_array_equal(actual, expected)
+
+
+@requires_gpu
+@pytest.mark.parametrize(("targets", "epochs"), [(4101, 1024), (257, 16_387)])
+def test_sun_grid_readback_crosses_tiles(
+    ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch, targets: int, epochs: int
+) -> None:
+    # The f64 grid dispatch holds at most 2**22 cells and 16,384 epochs.
+    # Leave partial tiles along the target and epoch axes.
+    indices = ([3, 1, 0, 4] * (epochs // 4 + 1))[:epochs]
+    ra = np.linspace(0, 355, targets).tolist()
+    dec = np.linspace(-75, 75, len(ra)).tolist()
+    rule = re.SunConstraint(min_angle=40, max_angle=140)
+    with monkeypatch.context() as cpu:
+        cpu.setenv("RUST_EPHEM_GPU", "0")
+        expected = rule.evaluate_grid(ground_ephemeris, ra, dec, indices=indices)
+    actual = rule.evaluate_grid(ground_ephemeris, ra, dec, indices=indices)
+    np.testing.assert_array_equal(actual.constraint_array, expected.constraint_array)
+    np.testing.assert_allclose(
+        actual.constraint_values["sun_angle_deg"],
+        expected.constraint_values["sun_angle_deg"],
+        rtol=0,
+        atol=1e-9,
+    )
+
+
+@requires_gpu
 @pytest.mark.parametrize("tolerance", [0.0, 90.0, 135.0, 179.999999])
 def test_solar_roll_wedge_matches_native(
     ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch, tolerance: float

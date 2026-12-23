@@ -171,6 +171,11 @@ def scenarios() -> list[Case]:
             Case("bright-star-hits", narrow, epochs=1),
             Case("bright-star-wide-hits", wide, epochs=1),
             Case("bright-star-nearest-grid", narrow, epochs=1, grid=True),
+            # Cross two 8,192-target dispatch boundaries and leave a partial tile.
+            Case("bright-star-tiled-hits", narrow, targets=20_001, epochs=1),
+            Case(
+                "bright-star-tiled-nearest", narrow, targets=20_001, epochs=1, grid=True
+            ),
         )
     )
     # One Fibonacci direction per square degree or quarter square degree.

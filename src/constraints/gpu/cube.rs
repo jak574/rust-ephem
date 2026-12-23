@@ -4,6 +4,7 @@ use cubecl::device::{DeviceUnavailable, RuntimeId};
 use cubecl::prelude::*;
 use cubecl::server::Handle;
 use cubecl::wgpu::{try_init_setup, AutoGraphicsApi, WgpuDevice, WgpuDeviceKind, WgpuInitError};
+use cubecl::{bytes::Bytes, future::reader::read_sync};
 use once_cell::sync::OnceCell;
 
 /// Keep each initialized device when a caller switches runtimes between batches.
@@ -175,7 +176,8 @@ fn angular_mask(
 /// The AND (`all`) or OR of `rules` direction tests per cell. Each epoch
 /// record is a direction, an upper and a lower cosine bound, and 1.0 when the
 /// rule compares the absolute cosine. A rule's records follow the previous
-/// rule's. A cell near any rule's bound is marked uncertain.
+/// rule's. A definite false for AND or true for OR settles the cell even
+/// if another rule is near its bound.
 #[cube(launch)]
 fn fused_mask(
     targets: &[f32],
@@ -204,8 +206,8 @@ fn fused_mask(
     let mut flags = 0u32;
     let mut uncertain = 0u32;
     for lane in 0..usize::min(32, times - first) {
-        let mut violated = 0usize;
-        let mut near = 0usize;
+        let mut decisive = false;
+        let mut near = false;
         for rule in 0..count {
             let t = (rule * times + first + lane) * 6;
             let dot = targets[i] * epochs[t]
@@ -215,22 +217,19 @@ fn fused_mask(
             let cosine = dot + epochs[t + 5] * (f32::abs(dot) - dot);
             let upper = epochs[t + 3];
             let lower = epochs[t + 4];
-            if cosine > upper || cosine < lower {
-                violated += 1;
-            }
-            if f32::abs(cosine - upper) <= 2e-6_f32 || f32::abs(cosine - lower) <= 2e-6_f32 {
-                near += 1;
-            }
+            let violated = cosine > upper || cosine < lower;
+            let close =
+                f32::abs(cosine - upper) <= 2e-6_f32 || f32::abs(cosine - lower) <= 2e-6_f32;
+            near = near || close;
+            let settles = if comptime!(all) { !violated } else { violated };
+            decisive = decisive || (!close && settles);
         }
         let bit = 1u32 << (lane as u32);
-        if all {
-            if violated == count {
-                flags |= bit;
-            }
-        } else if violated > 0 {
+        let flag = if comptime!(all) { !decisive } else { decisive };
+        if flag {
             flags |= bit;
         }
-        if near > 0 {
+        if near && !decisive {
             uncertain |= bit;
         }
     }
@@ -419,7 +418,7 @@ pub(super) fn launch_stray_sums(
     table: &Handle,
     count: usize,
     shape: StrayShape,
-) -> Result<Handle, String> {
+) -> Handle {
     let output = client.empty(count * 8);
     // Every buffer holds contiguous 32-bit floats.
     let arg = |handle: &Handle| unsafe {
@@ -440,10 +439,7 @@ pub(super) fn launch_stray_sums(
         shape.first,
         shape.second,
     );
-    client
-        .flush()
-        .map_err(|e| format!("CubeCL dispatch failed: {e}"))?;
-    Ok(output)
+    output
 }
 
 /// Most boresights one `stray_sums` dispatch may hold on this device.
@@ -459,8 +455,39 @@ pub(super) enum Kernel {
     Catalogue { nearest: bool },
 }
 
-pub(crate) fn storage(client: &Client, data: &[f32]) -> Handle {
-    client.create_from_slice(f32::as_bytes(data))
+/// Move a freshly packed buffer into CubeCL without a second host copy.
+pub(crate) fn upload(client: &Client, data: Vec<f32>) -> Handle {
+    client.create(Bytes::from_elems(data))
+}
+
+/// Borrow a byte range of a shared allocation for the lifetime of an upload.
+pub(crate) fn shared_tile(source: &Bytes, start: usize, len: usize) -> Bytes {
+    source.view(start, start + len).expect("valid shared tile")
+}
+
+/// Launch one tile ahead and consume results in order. Some runtimes
+/// (notably Metal) wait for the device inside read_async. Flush the next
+/// kernel before host processing, without requesting its readback yet.
+pub(crate) fn read_tiles<T, const N: usize>(
+    client: &Client,
+    jobs: impl Iterator<Item = (T, [Handle; N])>,
+    mut consume: impl FnMut(T, [Bytes; N]),
+) -> Result<(), String> {
+    let mut jobs = jobs.peekable();
+    while let Some((tile, outputs)) = jobs.next() {
+        let read = client.read_async(Vec::from(outputs));
+        if jobs.peek().is_some() {
+            client
+                .flush()
+                .map_err(|e| format!("CubeCL dispatch failed: {e}"))?;
+        }
+        let buffers = read_sync(read).map_err(|e| format!("CubeCL readback failed: {e}"))?;
+        let buffers = buffers
+            .try_into()
+            .map_err(|_| "unexpected CubeCL readback count")?;
+        consume(tile, buffers);
+    }
+    Ok(())
 }
 
 pub(crate) fn workgroup_width(client: &Client) -> u32 {
@@ -487,14 +514,13 @@ pub(super) fn mask_word_capacity(client: &Client) -> usize {
     )
 }
 
-/// Queue a kernel and submit it, so the device works while the host does
-/// something else. The handle holds two 32-bit words per record.
+/// Queue a kernel for read_tiles. Each record holds two 32-bit words.
 pub(super) fn launch(
     client: &Client,
     kernel: Kernel,
     inputs: [&Handle; 2],
     records: usize,
-) -> Result<Handle, String> {
+) -> Handle {
     let output = client.empty(records * 8);
     // All three allocations contain contiguous 32-bit elements.
     let arg = |handle: &Handle| unsafe {
@@ -539,29 +565,7 @@ pub(super) fn launch(
             catalogue::launch(client, groups, dim, a, b, arg(&output), nearest)
         }
     }
-    client
-        .flush()
-        .map_err(|e| format!("CubeCL dispatch failed: {e}"))?;
-    Ok(output)
-}
-
-/// Wait for a launched kernel and copy its output to the host.
-pub(crate) fn read(
-    client: &Client,
-    output: Handle,
-) -> Result<impl std::ops::Deref<Target = [u8]> + Send, String> {
-    client
-        .read_one(output)
-        .map_err(|e| format!("CubeCL dispatch failed: {e}"))
-}
-
-pub(super) fn dispatch(
-    client: &Client,
-    kernel: Kernel,
-    inputs: [&Handle; 2],
-    records: usize,
-) -> Result<impl std::ops::Deref<Target = [u8]>, String> {
-    read(client, launch(client, kernel, inputs, records)?)
+    output
 }
 
 /// One signed angle per cell. The sign carries the violation flag, including at zero.
@@ -591,7 +595,7 @@ fn separation(targets: &[f64], epochs: &[f64], output: &mut [f64], upper: f64, l
     }
 }
 
-pub(super) fn separations(
+pub(super) fn launch_separations(
     client: &Client,
     targets: &[f64],
     epochs: &Handle,
@@ -599,7 +603,7 @@ pub(super) fn separations(
     width: u32,
     upper: f64,
     lower: f64,
-) -> Result<impl std::ops::Deref<Target = [u8]>, String> {
+) -> Handle {
     let inputs = client.create_from_slice(f64::as_bytes(targets));
     let output = client.empty(cells * size_of::<f64>());
     // All three buffers contain contiguous f64 values.
@@ -616,9 +620,7 @@ pub(super) fn separations(
         upper,
         lower,
     );
-    client
-        .read_one(output)
-        .map_err(|e| format!("CubeCL dispatch failed: {e}"))
+    output
 }
 
 #[cfg(test)]

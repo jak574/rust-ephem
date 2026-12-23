@@ -149,6 +149,12 @@ the full apparent-place correction near a boundary. Altitude/azimuth masks
 similarly use the SOFA calculation near the limits. Polygon candidates are
 checked against the original vertices.
 
+Large constraint batches queue the next tile before waiting for the current
+one and return results in target and epoch order. Combined angular masks
+skip double-precision rechecks when another rule already determines the
+result, such as a definite violation in an OR. Constraint masks still
+return booleans and angle grids still return double-precision values.
+
 For a standalone geometric `SunConstraint.evaluate_grid` call, rust-ephem
 computes each separation and its violation flag from the same double-precision
 dot product. At 4,194,304 target/time pairs or more, the CubeCL CPU, CUDA, and

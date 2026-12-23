@@ -91,8 +91,8 @@ pub(super) fn dispatch_stray_sums(
     table: &StrayTable<'_>,
     first: usize,
     second: usize,
-    samples: &[f32],
-    cells: &[f32],
+    samples: Vec<f32>,
+    cells: Vec<f32>,
 ) -> PyResult<Vec<[f64; 2]>> {
     #[cfg(feature = "cubecl")]
     return batch::stray_sums(table, first, second, samples, cells)
