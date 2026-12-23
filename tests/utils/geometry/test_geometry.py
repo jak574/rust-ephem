@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 import rust_ephem as re
+from rust_ephem.geometry import FloatArray
 
 
-def random_attitudes(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def random_attitudes(n: int) -> tuple[FloatArray, FloatArray, FloatArray]:
     rng = np.random.default_rng(7)
     ra = rng.uniform(0.0, 360.0, n)
     dec = np.degrees(np.arcsin(rng.uniform(-1.0, 1.0, n)))
@@ -184,7 +185,7 @@ CENTRE = (2.0, 1.0)
 FIELD = [(1.8, 0.8), (2.2, 0.8), (2.2, 1.2), (1.8, 1.2)]
 
 
-def through_field(u_deg: float, v_deg: float) -> np.ndarray:
+def through_field(u_deg: float, v_deg: float) -> FloatArray:
     """Body-frame direction seen at tangent-plane field coordinates (u, v)."""
     return np.array([1.0, np.tan(np.radians(u_deg)), np.tan(np.radians(v_deg))])
 
