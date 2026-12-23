@@ -2177,8 +2177,8 @@ class TLEEphemeris(Ephemeris):
                 from one sampling of the ephemeris, and each result is what
                 asking for that body alone returns.
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to the JPL
-                Horizons API when SPICE fails.
+            use_horizons: Fall back to the JPL Horizons API for a body the
+                SPICE kernel lacks, geometric or apparent.
             times: Time(s) to evaluate at instead of the ephemeris grid: a
                 datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC). Times between grid points
@@ -2243,7 +2243,8 @@ class TLEEphemeris(Ephemeris):
         Args:
             body: Name of the body (e.g., 'sun', 'moon', 'earth')
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to JPL Horizons.
+            use_horizons: Fall back to JPL Horizons for a body the SPICE kernel
+                lacks, geometric or apparent.
             apparent: Apply reception light time, solar deflection and observer
                 aberration using SPICE. Returns positions without differentials.
                 Default False preserves geometric positions.
@@ -2913,8 +2914,8 @@ class SPICEEphemeris(Ephemeris):
                 from one sampling of the ephemeris, and each result is what
                 asking for that body alone returns.
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to the JPL
-                Horizons API when SPICE fails.
+            use_horizons: Fall back to the JPL Horizons API for a body the
+                SPICE kernel lacks, geometric or apparent.
             times: Time(s) to evaluate at instead of the ephemeris grid: a
                 datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC). Times between grid points
@@ -2979,7 +2980,8 @@ class SPICEEphemeris(Ephemeris):
         Args:
             body: Name of the body (e.g., 'sun', 'moon', 'earth')
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to JPL Horizons.
+            use_horizons: Fall back to JPL Horizons for a body the SPICE kernel
+                lacks, geometric or apparent.
             apparent: Apply reception light time, solar deflection and observer
                 aberration using SPICE. Returns positions without differentials.
                 Default False preserves geometric positions.
@@ -3596,8 +3598,8 @@ class OEMEphemeris(Ephemeris):
                 from one sampling of the ephemeris, and each result is what
                 asking for that body alone returns.
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to the JPL
-                Horizons API when SPICE fails.
+            use_horizons: Fall back to the JPL Horizons API for a body the
+                SPICE kernel lacks, geometric or apparent.
             times: Time(s) to evaluate at instead of the ephemeris grid: a
                 datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC). Times between grid points
@@ -3662,7 +3664,8 @@ class OEMEphemeris(Ephemeris):
         Args:
             body: Name of the body (e.g., 'sun', 'moon', 'earth')
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to JPL Horizons.
+            use_horizons: Fall back to JPL Horizons for a body the SPICE kernel
+                lacks, geometric or apparent.
             apparent: Apply reception light time, solar deflection and observer
                 aberration using SPICE. Returns positions without differentials.
                 Default False preserves geometric positions.
@@ -4237,8 +4240,8 @@ class FileEphemeris(Ephemeris):
                 from one sampling of the ephemeris, and each result is what
                 asking for that body alone returns.
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to the JPL
-                Horizons API when SPICE fails.
+            use_horizons: Fall back to the JPL Horizons API for a body the
+                SPICE kernel lacks, geometric or apparent.
             times: Time(s) to evaluate at instead of the ephemeris grid: a
                 datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC). Times between grid points
@@ -5263,8 +5266,8 @@ class GroundEphemeris(Ephemeris):
                 from one sampling of the ephemeris, and each result is what
                 asking for that body alone returns.
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to the JPL
-                Horizons API when SPICE fails.
+            use_horizons: Fall back to the JPL Horizons API for a body the
+                SPICE kernel lacks, geometric or apparent.
             times: Time(s) to evaluate at instead of the ephemeris grid: a
                 datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC). Times between grid points
@@ -5329,7 +5332,8 @@ class GroundEphemeris(Ephemeris):
         Args:
             body: Name of the body (e.g., 'sun', 'moon', 'earth')
             spice_kernel: Optional path to SPICE kernel
-            use_horizons: Geometric queries only: fall back to JPL Horizons.
+            use_horizons: Fall back to JPL Horizons for a body the SPICE kernel
+                lacks, geometric or apparent.
             apparent: Apply reception light time, solar deflection and observer
                 aberration using SPICE. Returns positions without differentials.
                 Default False preserves geometric positions.
