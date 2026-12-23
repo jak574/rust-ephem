@@ -4,11 +4,14 @@
 /// for solar system body positions and velocities when SPICE kernels
 /// are not available or do not contain the required data.
 use chrono::{DateTime, Datelike, TimeZone, Utc};
-use hifitime::Epoch;
+use hifitime::{Epoch, Unit};
 use ndarray::Array2;
 use std::cmp::Ordering;
 
 use crate::utils::time_utils::chrono_to_epoch;
+
+/// Julian date (TDB) of the J2000 epoch, the origin of hifitime's TDB durations.
+const J2000_JD_TDB: f64 = 2_451_545.0;
 
 /// Translate NAIF asteroid IDs into Horizons designation searches.
 ///
@@ -196,8 +199,9 @@ fn parse_horizons_datetime(s: &str) -> Result<DateTime<Utc>, String> {
         .parse()
         .map_err(|_| format!("Invalid Julian Date: {}", s))?;
 
-    // Horizons times are in TDB; convert to UTC via hifitime.
-    let epoch = Epoch::from_jde_tdb(jd_tdb);
+    // Horizons times are in TDB; convert to UTC via hifitime. `from_jde_tdb`
+    // would drop the periodic part of TDB - TT, up to 2.6 ms.
+    let epoch = Epoch::from_tdb_duration((jd_tdb - J2000_JD_TDB) * Unit::Day);
     let unix_seconds = epoch.to_unix_seconds();
     if !unix_seconds.is_finite() {
         return Err(format!("Invalid Unix seconds from JD {}", jd_tdb));
@@ -461,7 +465,8 @@ mod tests {
         let parsed = parse_horizons_datetime(&format!("{:.12}", jd_tdb))
             .expect("parse_horizons_datetime failed");
         let diff_ns = (parsed - dt).num_nanoseconds().unwrap().abs();
-        assert!(diff_ns < 1_000_000);
+        // A Julian date resolves 40 microseconds in double precision.
+        assert!(diff_ns < 100_000);
     }
 
     #[test]
