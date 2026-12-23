@@ -6,8 +6,6 @@ pub use py_api::*;
 
 mod field_of_regard;
 
-mod roll_range;
-
 mod route;
 pub use route::RouteResult;
 

@@ -1437,6 +1437,14 @@ class RustConstraintMixin(BaseModel):
         identifies those where the constraint is ``False`` (not violated), and collapses
         adjacent valid samples into ``(min_deg, max_deg)`` intervals.
 
+        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+        of a range are sampled rolls at which the constraint is satisfied, so a lone
+        satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+        A range passing through 360° is returned as two: the first starts at 0° and
+        the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+        roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+        is, it is empty.
+
         Args:
             time: A single datetime within the ephemeris range (inclusive).
             ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, or OEMEphemeris

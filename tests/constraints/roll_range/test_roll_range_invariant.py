@@ -1,0 +1,126 @@
+"""roll_range must agree with in_constraint evaluated one roll at a time.
+
+Every sampled roll inside a returned range is satisfied at that fixed
+``target_roll`` and every sampled roll outside is violated, for each kind of
+roll-dependent leaf.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+
+import pytest
+
+import rust_ephem
+from rust_ephem.constraints import (
+    BodyConstraint,
+    BrightStarConstraint,
+    RustConstraintMixin,
+    SolarRollConstraint,
+    SunConstraint,
+)
+
+N_ROLL_SAMPLES = 72
+
+# Off-centre strip: a star 0.2 deg from the boresight is inside at some rolls only.
+_STRIP = [(-0.05, 0.1), (0.05, 0.1), (0.05, 0.3), (-0.05, 0.3)]
+_SQUARE = [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)]
+_WIDE_STRIP = [(-15.0, 5.0), (15.0, 5.0), (15.0, 25.0), (-15.0, 25.0)]
+
+Case = tuple[RustConstraintMixin, float, float]
+
+
+def _polygon_bright_star(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    return BrightStarConstraint(stars=[(60.2, 5.0)], fov_polygon=_STRIP), 60.0, 5.0
+
+
+def _polygon_body(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    moon = ephem.moon[index]
+    constraint = BodyConstraint(body="Moon", fov_polygon=_WIDE_STRIP)
+    return constraint, float(moon.ra.deg) + 12.0, float(moon.dec.deg)
+
+
+def _solar_roll_or_polygon_bright_star(
+    ephem: rust_ephem.TLEEphemeris, index: int
+) -> Case:
+    star = BrightStarConstraint(stars=[(60.0, 5.2)], fov_polygon=_STRIP)
+    return SolarRollConstraint(tolerance_deg=60.0) | star, 60.0, 5.0
+
+
+def _offset_direction(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    return SunConstraint(min_angle=80.0).boresight_offset(yaw_deg=90.0), 30.0, 10.0
+
+
+def _offset_polygon(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    star = BrightStarConstraint(stars=[(60.3, 5.0)], fov_polygon=_SQUARE)
+    return star.boresight_offset(pitch_deg=0.3, yaw_deg=0.2), 60.0, 5.0
+
+
+CASES: list[Callable[[rust_ephem.TLEEphemeris, int], Case]] = [
+    _polygon_bright_star,
+    _polygon_body,
+    _solar_roll_or_polygon_bright_star,
+    _offset_direction,
+    _offset_polygon,
+]
+
+
+def assert_ranges_match_fixed_rolls(
+    constraint: RustConstraintMixin,
+    ephem: rust_ephem.TLEEphemeris,
+    time: datetime,
+    ra: float,
+    dec: float,
+) -> list[tuple[float, float]]:
+    """Check every sampled roll against in_constraint and return the ranges."""
+    ranges = constraint.roll_range(time, ephem, ra, dec, n_roll_samples=N_ROLL_SAMPLES)
+    rolls = [i * 360.0 / N_ROLL_SAMPLES for i in range(N_ROLL_SAMPLES)]
+    satisfied = [
+        not constraint.in_constraint(time, ephem, ra, dec, target_roll=roll)
+        for roll in rolls
+    ]
+    in_range = [any(lo <= roll <= hi for lo, hi in ranges) for roll in rolls]
+    assert in_range == satisfied
+    # A case that every roll satisfies, or none, would not test the roll.
+    assert any(satisfied) and not all(satisfied)
+    return ranges
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.__name__.lstrip("_"))
+def test_roll_range_matches_in_constraint_at_each_roll(
+    tle_ephem: rust_ephem.TLEEphemeris,
+    case: Callable[[rust_ephem.TLEEphemeris, int], Case],
+) -> None:
+    index = len(tle_ephem.timestamp) // 2
+    constraint, ra, dec = case(tle_ephem, index)
+    assert_ranges_match_fixed_rolls(
+        constraint, tle_ephem, tle_ephem.timestamp[index], ra, dec
+    )
+
+
+def test_range_ends_are_satisfied_sampled_rolls(
+    tle_ephem: rust_ephem.TLEEphemeris,
+) -> None:
+    index = len(tle_ephem.timestamp) // 2
+    constraint, ra, dec = _offset_direction(tle_ephem, index)
+    time = tle_ephem.timestamp[index]
+    step = 360.0 / N_ROLL_SAMPLES
+    for end in sum(
+        assert_ranges_match_fixed_rolls(constraint, tle_ephem, time, ra, dec), ()
+    ):
+        assert end / step == pytest.approx(round(end / step))
+        assert not constraint.in_constraint(time, tle_ephem, ra, dec, target_roll=end)
+
+
+def test_range_through_360_is_returned_as_two_ranges(
+    tle_ephem: rust_ephem.TLEEphemeris,
+) -> None:
+    index = len(tle_ephem.timestamp) // 2
+    step = 360.0 / N_ROLL_SAMPLES
+    ranges = SolarRollConstraint(tolerance_deg=60.0).roll_range(
+        tle_ephem.timestamp[index], tle_ephem, 60.0, 5.0, n_roll_samples=N_ROLL_SAMPLES
+    )
+    assert len(ranges) == 2
+    assert ranges[0][0] == 0.0
+    assert ranges[1][1] == pytest.approx(360.0 - step)

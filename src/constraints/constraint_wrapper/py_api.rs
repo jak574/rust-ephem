@@ -36,7 +36,6 @@ use super::field_of_regard::DEFAULT_N_POINTS;
 use super::field_of_regard::DEFAULT_N_ROLL_SAMPLES;
 use super::json_parser::parse_constraint_json;
 use super::json_to_py::json_to_pyobject;
-use super::roll_range::run_roll_sweep;
 use crate::constraints::elementwise::{evaluate_elements, ElementwiseResult};
 use crate::constraints::grid::{GridEvaluation, GridResult};
 #[path = "py_api_helpers.rs"]
@@ -2316,6 +2315,14 @@ impl PyConstraint {
     /// only affects how its fixed instrument mounting angle combines with the swept
     /// spacecraft roll; it does not change the convention of the roll values returned here.
     ///
+    /// Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+    /// of a range are sampled rolls at which the constraint is satisfied, so a lone
+    /// satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+    /// A range passing through 360° is returned as two: the first starts at 0° and
+    /// the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+    /// roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+    /// is, it is empty.
+    ///
     /// Args:
     ///     time (datetime): Time within the ephemeris range; geometry is interpolated between samples.
     ///     ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
@@ -2346,33 +2353,25 @@ impl PyConstraint {
         }
 
         let bound = ephemeris.bind(py);
-        let base_config: serde_json::Value = serde_json::from_str(&self.config_json)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
         let step = 360.0_f64 / n_roll_samples as f64;
-        // All N roll samples share the same base target; boresight nodes rotate them
-        // per-sample inside roll_sweep_vec.
         let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
         let target_ras = vec![target_ra; n_roll_samples];
         let target_decs = vec![target_dec; n_roll_samples];
 
-        // Dispatch to a typed ephemeris reference, then run the vectorized sweep.
+        // One row per roll, evaluated as `in_constraint` evaluates a fixed
+        // `target_roll`, so every roll-dependent leaf sees the candidate roll.
         let violated: Vec<bool> =
             self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
-                let time_idx = match indices {
-                    Some(indices) => *indices.first().ok_or_else(|| {
-                        pyo3::exceptions::PyValueError::new_err("No time provided")
-                    })?,
-                    None => 0,
-                };
-                run_roll_sweep(
-                    &base_config,
+                let mask = self.mask_rows(
+                    ephem_ref,
+                    indices.as_deref(),
                     &target_ras,
                     &target_decs,
-                    &rolls,
-                    ephem_ref,
-                    time_idx,
-                )
+                    Some(&rolls),
+                    1,
+                    false,
+                )?;
+                Ok(mask.column(0).to_vec())
             })?;
 
         // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.

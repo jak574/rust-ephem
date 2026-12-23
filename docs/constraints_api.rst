@@ -926,6 +926,14 @@ Evaluation Methods
    with the swept spacecraft roll; it does not change the convention of the roll
    values returned here.
 
+   Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+   of a range are sampled rolls at which the constraint is satisfied, so a lone
+   satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+   A range passing through 360° is returned as two: the first starts at 0° and
+   the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+   roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+   is, it is empty.
+
    :param time: A single datetime to evaluate (must exist in ephemeris).
    :type time: datetime
    :param ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
@@ -3094,6 +3102,14 @@ take a ``datetime`` only.
    ``roll_clockwise`` only affects how its fixed instrument mounting angle combines
    with the swept spacecraft roll; it does not change the convention of the roll
    values returned here.
+
+   Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+   of a range are sampled rolls at which the constraint is satisfied, so a lone
+   satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+   A range passing through 360° is returned as two: the first starts at 0° and
+   the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+   roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+   is, it is empty.
 
    :param time: A single datetime to evaluate (must exist in ephemeris).
    :type time: datetime
