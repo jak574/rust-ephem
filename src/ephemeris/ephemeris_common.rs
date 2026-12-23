@@ -492,28 +492,97 @@ fn apparent_body_states_at(
     Ok(out)
 }
 
-/// Proper unit vectors (N x 3, GCRS axes) of catalogue targets at arbitrary
-/// times: `EphemerisBase::get_apparent_target_at`. Each of `ras`, `decs` and
-/// `times` has one entry per row or a single entry used for every row.
-pub(crate) fn apparent_targets_at(
+/// Catalogue space motion of targets at a Julian epoch (TT). Each list has one
+/// entry per target or a single entry used for every target; zero is "none".
+pub(crate) struct SpaceMotion {
+    epoch: f64,
+    pm_ra_cosdec_mas_yr: Vec<f64>,
+    pm_dec_mas_yr: Vec<f64>,
+    parallax_mas: Vec<f64>,
+    radial_velocity_km_s: Vec<f64>,
+}
+
+impl SpaceMotion {
+    /// From the Python arguments; `None` without an epoch and without motions.
+    pub(crate) fn from_py(
+        epoch: Option<f64>,
+        pm_ra_cosdec_mas_yr: Option<&Bound<PyAny>>,
+        pm_dec_mas_yr: Option<&Bound<PyAny>>,
+        parallax_mas: Option<&Bound<PyAny>>,
+        radial_velocity_km_s: Option<&Bound<PyAny>>,
+    ) -> PyResult<Option<Self>> {
+        let motions = [
+            (pm_ra_cosdec_mas_yr, "pm_ra_cosdec_mas_yr"),
+            (pm_dec_mas_yr, "pm_dec_mas_yr"),
+            (parallax_mas, "parallax_mas"),
+            (radial_velocity_km_s, "radial_velocity_km_s"),
+        ];
+        let Some(epoch) = epoch else {
+            return match motions.iter().find(|(values, _)| values.is_some()) {
+                Some((_, what)) => Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "{what} needs the epoch of the catalogue position"
+                ))),
+                None => Ok(None),
+            };
+        };
+        if !epoch.is_finite() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "epoch is {epoch}; it must be a finite Julian epoch such as 2016.0"
+            )));
+        }
+        let [pm_ra_cosdec_mas_yr, pm_dec_mas_yr, parallax_mas, radial_velocity_km_s] = motions
+            .map(|(values, what)| values.map_or(Ok(vec![0.0]), |values| floats(values, what)));
+        Ok(Some(Self {
+            epoch,
+            pm_ra_cosdec_mas_yr: pm_ra_cosdec_mas_yr?,
+            pm_dec_mas_yr: pm_dec_mas_yr?,
+            parallax_mas: parallax_mas?,
+            radial_velocity_km_s: radial_velocity_km_s?,
+        }))
+    }
+}
+
+/// ICRS (RA, Dec) in degrees of the line from the observer to catalogue
+/// targets at arbitrary times: `EphemerisBase::get_astrometric_target_at`.
+/// Each of `ras`, `decs`, `times` and the lists of `motion` has one entry per
+/// row or a single entry used for every row. Without `motion` the catalogue
+/// positions are returned as given.
+pub(crate) fn astrometric_targets_at(
     data: &EphemerisData,
     ras: &[f64],
     decs: &[f64],
     times: &[DateTime<Utc>],
-) -> PyResult<Array2<f64>> {
-    let n = ras.len().max(decs.len()).max(times.len());
-    for (len, what) in [
+    motion: Option<&SpaceMotion>,
+) -> PyResult<(Vec<f64>, Vec<f64>)> {
+    use crate::utils::config::AU_TO_KM;
+    const MAS_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0 * 1000.0);
+
+    let mut lengths = vec![
         (ras.len(), "ras"),
         (decs.len(), "decs"),
         (times.len(), "times"),
-    ] {
+    ];
+    let mut values = vec![(ras, "ras", f64::INFINITY), (decs, "decs", 90.0)];
+    if let Some(motion) = motion {
+        for (motions, what) in [
+            (&motion.pm_ra_cosdec_mas_yr, "pm_ra_cosdec_mas_yr"),
+            (&motion.pm_dec_mas_yr, "pm_dec_mas_yr"),
+            (&motion.parallax_mas, "parallax_mas"),
+            (&motion.radial_velocity_km_s, "radial_velocity_km_s"),
+        ] {
+            lengths.push((motions.len(), what));
+            values.push((motions, what, f64::INFINITY));
+        }
+    }
+    let n = lengths.iter().map(|(len, _)| *len).max().unwrap_or(0);
+    for (len, what) in lengths {
         if len != n && len != 1 {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "{what} has {len} entries; expected 1 or {n} to match the other arguments"
             )));
         }
     }
-    for (values, what, limit) in [(ras, "ras", f64::INFINITY), (decs, "decs", 90.0)] {
+    for (values, what, limit) in values {
         if let Some(i) = values
             .iter()
             .position(|v| !v.is_finite() || v.abs() > limit)
@@ -529,11 +598,87 @@ pub(crate) fn apparent_targets_at(
             )));
         }
     }
-    let (_, corrections) = StatesAt::new(data, times, true, false)?.apparent(times, &[])?;
     let pick = |values: &[f64], i: usize| values[i.min(values.len() - 1)];
-    let mut out = Array2::zeros((n, 3));
+    let Some(motion) = motion else {
+        return Ok((0..n).map(|i| (pick(ras, i), pick(decs, i))).unzip());
+    };
+    // Barycentric position of the observer (au), needed only for parallax.
+    let observer = if motion.parallax_mas.iter().any(|parallax| *parallax > 0.0) {
+        let earth = crate::utils::apparent::earth_barycentric_positions(times, None)
+            .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        let geocentric = StatesAt::new(data, times, false, false)?.observer;
+        Some((earth + geocentric.slice(s![.., 0..3])) / AU_TO_KM)
+    } else {
+        None
+    };
+    let (epoch1, epoch2) = sofars::cal::epj2jd(motion.epoch);
+    let (mut out_ras, mut out_decs) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for i in 0..n {
-        let (ra, dec) = (pick(ras, i).to_radians(), pick(decs, i).to_radians());
+        let (ra, dec) = (pick(ras, i), pick(decs, i));
+        let pm_ra_cosdec = pick(&motion.pm_ra_cosdec_mas_yr, i) * MAS_TO_RAD;
+        let pm_dec = pick(&motion.pm_dec_mas_yr, i) * MAS_TO_RAD;
+        // A star with no parallax has no distance, so no radial motion either.
+        let parallax = pick(&motion.parallax_mas, i).max(0.0) / 1000.0;
+        let radial_velocity = if parallax > 0.0 {
+            pick(&motion.radial_velocity_km_s, i)
+        } else {
+            0.0
+        };
+        if pm_ra_cosdec == 0.0 && pm_dec == 0.0 && parallax == 0.0 {
+            out_ras.push(ra);
+            out_decs.push(dec);
+            continue;
+        }
+        let row = i.min(times.len() - 1);
+        let (date1, date2) = crate::utils::time_utils::datetime_to_jd_tt(&times[row]);
+        let (star, status) = sofars::astro::pmsafe(
+            ra.to_radians(),
+            dec.to_radians(),
+            pm_ra_cosdec / dec.to_radians().cos(),
+            pm_dec,
+            parallax,
+            radial_velocity,
+            epoch1,
+            epoch2,
+            date1,
+            date2,
+        )
+        .map_err(|_| {
+            pyo3::exceptions::PyValueError::new_err(format!(
+                "The space motion of target {i} cannot be propagated to {}",
+                times[row]
+            ))
+        })?;
+        let (mut ra, mut dec) = (star[0], star[1]);
+        if let Some(observer) = observer.as_ref().filter(|_| parallax > 0.0) {
+            // pmsafe replaces a parallax too small for the proper motion: keep the catalogue's.
+            let parallax = if status & 1 == 1 { parallax } else { star[4] };
+            let shift = (parallax / 3600.0).to_radians();
+            let p = [dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin()];
+            let p: [f64; 3] = std::array::from_fn(|j| p[j] - shift * observer[[row, j]]);
+            (ra, dec) = (p[1].atan2(p[0]), p[2].atan2(p[0].hypot(p[1])));
+        }
+        out_ras.push(ra.to_degrees().rem_euclid(360.0));
+        out_decs.push(dec.to_degrees());
+    }
+    Ok((out_ras, out_decs))
+}
+
+/// Proper unit vectors (N x 3, GCRS axes) of catalogue targets at arbitrary
+/// times: `EphemerisBase::get_apparent_target_at`. Arguments as for
+/// `astrometric_targets_at`, whose directions are corrected.
+pub(crate) fn apparent_targets_at(
+    data: &EphemerisData,
+    ras: &[f64],
+    decs: &[f64],
+    times: &[DateTime<Utc>],
+    motion: Option<&SpaceMotion>,
+) -> PyResult<Array2<f64>> {
+    let (ras, decs) = astrometric_targets_at(data, ras, decs, times, motion)?;
+    let (_, corrections) = StatesAt::new(data, times, true, false)?.apparent(times, &[])?;
+    let mut out = Array2::zeros((ras.len(), 3));
+    for i in 0..ras.len() {
+        let (ra, dec) = (ras[i].to_radians(), decs[i].to_radians());
         let catalogue = [dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin()];
         let proper = corrections[i.min(corrections.len() - 1)].apply(catalogue);
         for j in 0..3 {
@@ -1146,12 +1291,34 @@ pub trait EphemerisBase {
         ras: &Bound<PyAny>,
         decs: &Bound<PyAny>,
         times: &Bound<PyAny>,
+        motion: Option<SpaceMotion>,
     ) -> PyResult<Py<PyAny>> {
         require_at_most_1d(times, "times")?;
         let times = crate::utils::time_utils::python_datetimes_to_utc(times)?;
         let (ras, decs) = (floats(ras, "ras")?, floats(decs, "decs")?);
-        let targets = apparent_targets_at(self.data(), &ras, &decs, &times)?;
+        let targets = apparent_targets_at(self.data(), &ras, &decs, &times, motion.as_ref())?;
         Ok(targets.into_pyarray(py).into_any().unbind())
+    }
+
+    /// ICRS RA and Dec (degrees) of the line from the observer to catalogue
+    /// targets at arbitrary time(s): space motion and parallax only.
+    fn get_astrometric_target_at(
+        &self,
+        py: Python,
+        ras: &Bound<PyAny>,
+        decs: &Bound<PyAny>,
+        times: &Bound<PyAny>,
+        motion: Option<SpaceMotion>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        require_at_most_1d(times, "times")?;
+        let times = crate::utils::time_utils::python_datetimes_to_utc(times)?;
+        let (ras, decs) = (floats(ras, "ras")?, floats(decs, "decs")?);
+        let (ras, decs) =
+            astrometric_targets_at(self.data(), &ras, &decs, &times, motion.as_ref())?;
+        Ok((
+            ras.into_pyarray(py).into_any().unbind(),
+            decs.into_pyarray(py).into_any().unbind(),
+        ))
     }
 
     // ========== Constraint helper methods ==========
