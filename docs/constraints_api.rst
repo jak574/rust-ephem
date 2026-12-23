@@ -910,7 +910,7 @@ Evaluation Methods
       results = constraint.in_constraint(times_array, ephem, 83.63, 22.01)
       # Returns: [bool, bool, bool]
 
-.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360)
+.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -941,6 +941,8 @@ Evaluation Methods
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+   :param bool apparent: Measure apparent rather than geometric angles, exactly as
+      ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -3087,7 +3089,7 @@ take a ``datetime`` only.
              for a single time, or a list of bools for multiple times.
    :rtype: bool or list[bool]
 
-.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360)
+.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -3118,6 +3120,8 @@ take a ``datetime`` only.
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+   :param bool apparent: Measure apparent rather than geometric angles, exactly as
+      ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -3590,7 +3594,8 @@ Limits of the option:
   ``use_horizons=True`` a body the SPICE kernel lacks is solved from JPL
   Horizons. A supplied ``target_ras`` / ``target_decs`` track is corrected for
   deflection and aberration only, so it should already allow for light time.
-* ``roll_range()`` keeps the geometric convention.
+* ``roll_range(apparent=True)`` returns the rolls that satisfy
+  ``in_constraint(..., target_roll=roll, apparent=True)``.
 
 .. _visibility-window-cause:
 

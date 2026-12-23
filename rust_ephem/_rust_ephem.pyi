@@ -1315,6 +1315,7 @@ class Constraint:
         target_ra: float,
         target_dec: float,
         n_roll_samples: int = 360,
+        apparent: bool = False,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals where the constraint is satisfied.
 
@@ -1345,6 +1346,8 @@ class Constraint:
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+            apparent: Measure apparent rather than geometric angles, as
+                ``in_constraint(..., apparent=True)`` does.
 
         Returns:
             List of (min_deg, max_deg) tuples for each contiguous valid roll interval.

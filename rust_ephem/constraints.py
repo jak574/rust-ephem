@@ -1430,6 +1430,7 @@ class RustConstraintMixin(BaseModel):
         target_ra: float,
         target_dec: float,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        apparent: bool = False,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals (degrees) where the constraint is satisfied.
 
@@ -1452,6 +1453,9 @@ class RustConstraintMixin(BaseModel):
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+            apparent: Measure angles as the observer sees them rather than
+                geometrically, exactly as ``in_constraint(..., apparent=True)``
+                does. The default, ``False``, keeps the geometric convention.
 
         Returns:
             List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
@@ -1462,7 +1466,7 @@ class RustConstraintMixin(BaseModel):
         return cast(
             list[tuple[float, float]],
             self._get_cached_rust_constraint().roll_range(
-                time, ephemeris, target_ra, target_dec, n_roll_samples
+                time, ephemeris, target_ra, target_dec, n_roll_samples, apparent
             ),
         )
 

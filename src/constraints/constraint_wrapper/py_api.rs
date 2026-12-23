@@ -2330,6 +2330,7 @@ impl PyConstraint {
     ///     target_dec (float): Target declination in degrees (ICRS/J2000)
     ///     n_roll_samples (int, optional): Number of roll angles to sweep uniformly over
     ///         [0°, 360°). Default 360 (1° resolution).
+    ///     apparent (bool, optional): Measure apparent rather than geometric angles.
     ///
     /// Returns:
     ///     list[tuple[float, float]]: Contiguous ``(min_deg, max_deg)`` intervals of valid
@@ -2338,7 +2339,8 @@ impl PyConstraint {
     /// Raises:
     ///     ValueError: If time is outside the sampled ephemeris range.
     ///     TypeError: If ephemeris type is not supported.
-    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=false))]
     fn roll_range(
         &self,
         py: Python,
@@ -2347,6 +2349,7 @@ impl PyConstraint {
         target_ra: f64,
         target_dec: f64,
         n_roll_samples: usize,
+        apparent: bool,
     ) -> PyResult<Vec<(f64, f64)>> {
         if n_roll_samples == 0 {
             return Ok(Vec::new());
@@ -2369,7 +2372,7 @@ impl PyConstraint {
                     &target_decs,
                     Some(&rolls),
                     1,
-                    false,
+                    apparent,
                 )?;
                 Ok(mask.column(0).to_vec())
             })?;

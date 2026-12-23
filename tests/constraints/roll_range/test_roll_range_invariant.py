@@ -72,12 +72,17 @@ def assert_ranges_match_fixed_rolls(
     time: datetime,
     ra: float,
     dec: float,
+    apparent: bool = False,
 ) -> list[tuple[float, float]]:
     """Check every sampled roll against in_constraint and return the ranges."""
-    ranges = constraint.roll_range(time, ephem, ra, dec, n_roll_samples=N_ROLL_SAMPLES)
+    ranges = constraint.roll_range(
+        time, ephem, ra, dec, n_roll_samples=N_ROLL_SAMPLES, apparent=apparent
+    )
     rolls = [i * 360.0 / N_ROLL_SAMPLES for i in range(N_ROLL_SAMPLES)]
     satisfied = [
-        not constraint.in_constraint(time, ephem, ra, dec, target_roll=roll)
+        not constraint.in_constraint(
+            time, ephem, ra, dec, target_roll=roll, apparent=apparent
+        )
         for roll in rolls
     ]
     in_range = [any(lo <= roll <= hi for lo, hi in ranges) for roll in rolls]
@@ -87,16 +92,59 @@ def assert_ranges_match_fixed_rolls(
     return ranges
 
 
+@pytest.mark.parametrize("apparent", [False, True])
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.__name__.lstrip("_"))
 def test_roll_range_matches_in_constraint_at_each_roll(
     tle_ephem: rust_ephem.TLEEphemeris,
     case: Callable[[rust_ephem.TLEEphemeris, int], Case],
+    apparent: bool,
 ) -> None:
     index = len(tle_ephem.timestamp) // 2
     constraint, ra, dec = case(tle_ephem, index)
     assert_ranges_match_fixed_rolls(
-        constraint, tle_ephem, tle_ephem.timestamp[index], ra, dec
+        constraint, tle_ephem, tle_ephem.timestamp[index], ra, dec, apparent
     )
+
+
+def _largest_satisfied_sun_angle(
+    ephem: rust_ephem.TLEEphemeris, time: datetime, roll: float, apparent: bool
+) -> float:
+    """Bisect the Sun-angle limit an offset boresight just satisfies at one roll."""
+    satisfied, violated = 0.0, 180.0
+    for _ in range(50):
+        limit = 0.5 * (satisfied + violated)
+        constraint = SunConstraint(min_angle=limit).boresight_offset(yaw_deg=90.0)
+        if constraint.in_constraint(
+            time, ephem, 30.0, 10.0, target_roll=roll, apparent=apparent
+        ):
+            violated = limit
+        else:
+            satisfied = limit
+    return satisfied
+
+
+def test_apparent_roll_range_differs_from_geometric_at_a_boundary(
+    tle_ephem: rust_ephem.TLEEphemeris,
+) -> None:
+    time = tle_ephem.timestamp[len(tle_ephem.timestamp) // 2]
+    roll = 90.0
+    geometric = _largest_satisfied_sun_angle(tle_ephem, time, roll, apparent=False)
+    apparent = _largest_satisfied_sun_angle(tle_ephem, time, roll, apparent=True)
+    # The apparent Sun is seen arcseconds closer to the offset boresight here.
+    assert 1.0 < (geometric - apparent) * 3600.0 < 60.0
+
+    # A limit between the two: satisfied geometrically, violated as seen.
+    constraint = SunConstraint(min_angle=0.5 * (geometric + apparent)).boresight_offset(
+        yaw_deg=90.0
+    )
+    geometric_ranges = assert_ranges_match_fixed_rolls(
+        constraint, tle_ephem, time, 30.0, 10.0, apparent=False
+    )
+    apparent_ranges = assert_ranges_match_fixed_rolls(
+        constraint, tle_ephem, time, 30.0, 10.0, apparent=True
+    )
+    assert any(lo <= roll <= hi for lo, hi in geometric_ranges)
+    assert not any(lo <= roll <= hi for lo, hi in apparent_ranges)
 
 
 def test_range_ends_are_satisfied_sampled_rolls(
