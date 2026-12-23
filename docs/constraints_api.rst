@@ -3723,10 +3723,10 @@ Time window when the observation target is not constrained (visible).
       eph = TLEEphemeris(norad_id=28485, begin=datetime(2024, 6, 1), end=datetime(2024, 6, 2))
       constraint = SunConstraint(min_angle=45)
 
-      # Query a minor planet (Ceres, NAIF ID 1) using JPL Horizons
+      # Query a minor planet (Ceres, NAIF ID 2000001) using JPL Horizons
       result = constraint.evaluate_moving_body(
          ephemeris=eph,
-         body="1",  # Ceres
+         body="2000001",  # Ceres
          use_horizons=True,  # Fall back to JPL Horizons if SPICE doesn't have it
       )
 
@@ -3914,6 +3914,11 @@ The example above produces:
 
    type = "sun"
 
+   # status -- How to treat a violation: 'required' makes the observation ineligible,
+   # 'preferred' leaves it eligible with the preference unmet (choices: required, preferred)
+   # [default: 'required']
+   status = "required"
+
    # min_angle -- Minimum angle from Sun in degrees (>= 0.0, <= 180.0)
    min_angle = 45.0
 
@@ -3922,13 +3927,27 @@ The example above produces:
    [definitions.moon]
    # Moon proximity constraint
    # Ensures target maintains minimum angular separation from Moon.
+   # By default angles are measured from the Moon's centre. With ``from_limb=True`` they are
+   # measured from the Moon's limb instead: the Moon's apparent angular radius (asin(R_moon /
+   # distance), evaluated at each time step from the observer's distance to the Moon) is
+   # added to ``min_angle`` and ``max_angle``. This matters most for observers far from Earth
+   # (e.g. cislunar spacecraft), where the Moon's disc can be large.
 
    type = "moon"
+
+   # status -- How to treat a violation: 'required' makes the observation ineligible,
+   # 'preferred' leaves it eligible with the preference unmet (choices: required, preferred)
+   # [default: 'required']
+   status = "required"
 
    # min_angle -- Minimum angle from Moon in degrees (>= 0.0, <= 180.0)
    min_angle = 10.0
 
    # max_angle (not set) -- Maximum angle from Moon in degrees (>= 0.0, <= 180.0)
+
+   # from_limb -- Measure angles from the Moon's limb (adds the Moon's apparent angular
+   # radius to min_angle/max_angle) instead of its centre [default: False]
+   from_limb = false
 
    [definitions.eclipse]
    # Eclipse constraint
@@ -3936,6 +3955,11 @@ The example above produces:
    # ephemerides (Earth at the origin); results are undefined for other centers.
 
    type = "eclipse"
+
+   # status -- How to treat a violation: 'required' makes the observation ineligible,
+   # 'preferred' leaves it eligible with the preference unmet (choices: required, preferred)
+   # [default: 'required']
+   status = "required"
 
    # umbra_only -- Count only umbra (True) or include penumbra (False) [default: True]
    umbra_only = false

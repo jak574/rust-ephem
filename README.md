@@ -382,18 +382,17 @@ import rust_ephem
 
 eph = rust_ephem.TLEEphemeris(norad_id=25544, begin=begin, end=end)
 
-# Query Ceres (NAIF ID 1) using JPL Horizons
-result = eph.get_body("1", use_horizons=True)
+# Query Ceres (NAIF ID 2000001) using JPL Horizons
+result = eph.get_body("2000001", use_horizons=True)
 print(result)  # SkyCoord position
 
-# Also works with moving_body_visibility constraints
-from rust_ephem.constraints import moving_body_visibility, SunConstraint
+# Also works with evaluate_moving_body on a constraint
+from rust_ephem.constraints import SunConstraint
 
 constraint = SunConstraint(min_angle=45)
-visibility = moving_body_visibility(
-    constraint=constraint,
+visibility = constraint.evaluate_moving_body(
     ephemeris=eph,
-    body="2",  # Pallas
+    body="2000002",  # Pallas
     use_horizons=True,
 )
 ```

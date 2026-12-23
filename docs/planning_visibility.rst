@@ -104,10 +104,10 @@ The ``ConstraintResult`` object contains:
        print(f"  Reason: {violation.description}")
 
    # Access per-timestamp data
-   # constraint_array[i] = True means constraint satisfied at timestamp[i]
-   satisfied_count = result.constraint_array.sum()
-   total_count = len(result.timestamp)
-   print(f"Satisfied: {satisfied_count}/{total_count} timestamps")
+   # constraint_array[i] = True means constraint violated at timestamps[i]
+   violated_count = sum(result.constraint_array)
+   total_count = len(result.timestamps)
+   print(f"Violated: {violated_count}/{total_count} timestamps")
 
 
 Combining Constraints

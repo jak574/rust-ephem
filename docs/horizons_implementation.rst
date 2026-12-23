@@ -33,8 +33,7 @@ The JPL Horizons integration consists of several layers:
     ┌──────────────▼──────────────────────────┐
     │  Horizons Module (src/utils/horizons.rs)│
     │  - query_horizons_body()                │
-    │  - Uses tokio for async runtime         │
-    │  - Depends on rhorizons crate           │
+    │  - Blocking HTTP request (ureq)         │
     └──────────────┬──────────────────────────┘
                    │
     ┌──────────────▼──────────────────────────┐
@@ -45,20 +44,20 @@ The JPL Horizons integration consists of several layers:
 Code Flow
 ---------
 
-When you call ``ephem.get_body("1", use_horizons=True)``:
+When you call ``ephem.get_body("2000001", use_horizons=True)``:
 
 1. **Python → PyO3** — ``get_body()`` method receives parameters
-2. **PyO3 Binding** — Calls Rust ``EphemerisBase::get_body_impl()`` with use_horizons flag
+2. **PyO3 Binding** — Calls Rust ``EphemerisBase::get_body()`` with use_horizons flag
 3. **Core Lookup** — ``calculate_body_by_id_or_name()`` is called
 4. **SPICE First** — Attempts SPICE kernel lookup via ANISE
 5. **Horizons Fallback** — If SPICE fails and use_horizons=true, calls ``query_horizons_body()``
-6. **Frame Conversion** — Converts heliocentric to observer-relative coordinates
+6. **Frame Conversion** — Subtracts the observer's geocentric position from the geocentric result
 7. **Return** — SkyCoord with proper frame and observer location
 
 Key Files
 ---------
 
-**src/utils/horizons.rs** (82 lines)
+**src/utils/horizons.rs**
 
 Module for JPL Horizons queries:
 
@@ -69,10 +68,9 @@ Module for JPL Horizons queries:
         body_id: i32,
     ) -> Result<Array2<f64>, String>
 
-- Creates Tokio runtime for async execution
-- Calls ``rhorizons::ephemeris_vector()`` async function
-- Interpolates results to requested times
-- Returns (N, 6) array: [x, y, z, vx, vy, vz] in km/s
+- Requests geocentric ICRF vectors at 1-minute steps from the Horizons HTTP API (blocking, via ``ureq``)
+- Linearly interpolates results to requested times
+- Returns (N, 6) array: [x, y, z, vx, vy, vz] in km and km/s
 
 **src/utils/celestial.rs** (Updated)
 
@@ -82,17 +80,17 @@ Main body lookup function:
 
     pub fn calculate_body_by_id_or_name(
         times: &[DateTime<Utc>],
-        body_id: i32,
+        body_identifier: &str,
+        observer_id: i32,
+        spice_kernel: Option<&str>,
         use_horizons: bool,
-    ) -> Result<PositionVelocityData, String>
+    ) -> Result<Array2<f64>, String>
 
 Flow:
-1. Parse body_id from string input
+1. Parse body_identifier as an integer NAIF ID or a known body name
 2. Call ``calculate_body_positions_spice_result()`` (SPICE lookup)
 3. If fails AND use_horizons=true:
-   - Call ``query_horizons_body()``
-   - Get Sun position for frame conversion
-   - Subtract: heliocentric - sun_geocentric = body_geocentric
+   - Call ``query_horizons_body()``, which returns geocentric states
 
 **src/ephemeris/ephemeris_common.rs** (Updated)
 
@@ -101,12 +99,15 @@ Trait definitions and implementations:
 .. code-block:: rust
 
     pub trait EphemerisBase {
-        fn get_body_impl(
+        fn get_body(
             &self,
-            body_id: &str,
+            py: Python,
+            modules: &AstropyModules,
+            body_identifier: &str,
             spice_kernel: Option<&str>,
             use_horizons: bool,
-        ) -> Result<SkyCoord, String>;
+            apparent: bool,
+        ) -> PyResult<Py<PyAny>>;
     }
 
 **src/ephemeris/tle_ephemeris.rs** etc (Updated)
@@ -115,8 +116,8 @@ All four ephemeris types updated:
 
 .. code-block:: rust
 
-    #[pyo3(signature = (body, spice_kernel=None, use_horizons=false))]
-    fn get_body(&self, body: &str, spice_kernel: Option<&str>, use_horizons: bool) -> ...
+    #[pyo3(signature = (body, spice_kernel=None, use_horizons=false, *, apparent=false))]
+    fn get_body(&self, py: Python, body: &str, spice_kernel: Option<String>, use_horizons: bool, apparent: bool) -> ...
 
 - TLEEphemeris
 - SPICEEphemeris
@@ -125,110 +126,50 @@ All four ephemeris types updated:
 
 **rust_ephem/constraints.py** (Updated)
 
-Python constraint system - the ``Constraint`` class has an ``evaluate_moving_body()`` method:
+Python constraint system - every constraint (``RustConstraintMixin``) has an ``evaluate_moving_body()`` method:
 
 .. code-block:: python
 
-    class Constraint:
+    class RustConstraintMixin:
         def evaluate_moving_body(
             self,
             ephemeris: Ephemeris,
-            body: Optional[Union[int, str]] = None,
-            target_ras: Optional[List[float]] = None,
-            target_decs: Optional[List[float]] = None,
+            target_ras: list[float] | npt.ArrayLike | None = None,
+            target_decs: list[float] | npt.ArrayLike | None = None,
+            times: datetime | list[datetime] | npt.NDArray[np.datetime64] | Time | None = None,
+            body: str | int | None = None,
             use_horizons: bool = False,  # ← Horizons fallback
-            spice_kernel: Optional[str] = None,
-        ) -> MovingBodyResult:
+            spice_kernel: str | None = None,
+            target_roll: float | None = None,
+            apparent: bool = False,
+        ) -> MovingVisibilityResult:
 
 Dependencies
 ~~~~~~~~~~~~
 
-**Cargo.toml additions:**
+**Cargo.toml:**
 
 .. code-block:: toml
 
-    rhorizons = "0.5.0"
-    tokio = { version = "1", features = ["rt", "macros"] }
+    ureq = { version = "3", features = ["json", "cookies", "rustls"], default-features = false }
 
-**Why these dependencies?**
-
-- **rhorizons** — Async Rust client for JPL Horizons API
-  - Handles HTTP requests to NASA servers
-  - Returns structured ephemeris data
-  - Requires async runtime
-
-- **tokio** — Async runtime (already in project)
-  - Enables async/await syntax
-  - Manages network I/O
-  - Provides runtime for sync-from-async conversion
+``ureq`` is a blocking HTTP client; no async runtime is involved.
 
 Implementation Details
 ----------------------
 
-Async to Sync Conversion
-~~~~~~~~~~~~~~~~~~~~~~~~~
+Coordinate Frame
+~~~~~~~~~~~~~~~~
 
-JPL Horizons queries are inherently async (network I/O), but the Python API expects
-synchronous functions. The solution:
-
-.. code-block:: rust
-
-    // Create a single-threaded Tokio runtime
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("Failed to create Tokio runtime: {}", e))?;
-
-    // Execute async code synchronously
-    let ephemeris_data = rt.block_on(async {
-        rhorizons::ephemeris_vector(body_id, start_time, end_time).await
-    });
-
-**Why single-threaded?**
-- PyO3 has GIL restrictions
-- Single-threaded avoids blocking issues
-- Sufficient for I/O-bound network queries
-
-Coordinate Frame Conversion
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Horizons returns heliocentric (Sun-centered) positions. We need observer-relative
-(geocentric or satellite-relative) positions:
-
-.. code-block:: rust
-
-    // pseudocode
-    let body_heliocentric = horizons_result;
-    let sun_geocentric = calculate_sun_position();
-    let body_geocentric = body_heliocentric - sun_geocentric;
-
-This transformation:
-- Moves origin from Sun to Earth/observer
-- Enables integration with observer-based constraint system
-- Maintains accuracy through vector subtraction
+The request asks Horizons for Earth-centred vectors in the ICRF frame
+(``CENTER='@399'``, ``REF_PLANE='FRAME'``), so no frame conversion is needed.
+The caller subtracts the observer's geocentric position.
 
 Time Interpolation
-~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~
 
-Horizons may not return data at exactly the requested times. Current implementation
-uses nearest-neighbor interpolation:
-
-.. code-block:: rust
-
-    // Find closest ephemeris point to requested time
-    let closest_idx = ephemeris_data
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, item)| {
-            let diff = (item.time - time).num_seconds().abs();
-            diff
-        })
-        .map(|(idx, _)| idx)?;
-
-**Future improvements:**
-- Linear interpolation between points
-- Spline fitting for smooth curves
-- Configurable interpolation method
+Horizons is queried at 1-minute steps and the result is linearly interpolated
+to the requested times.
 
 Error Handling
 ~~~~~~~~~~~~~~
@@ -242,17 +183,14 @@ The implementation handles several error cases:
         return Err("No times provided for Horizons query".to_string());
     }
 
-    // Empty response
-    if ephemeris_data.is_empty() {
-        return Err(format!(
-            "No ephemeris data returned from Horizons for body ID {}",
-            body_id
-        ));
+    // Error reported by Horizons
+    if body.contains("ERROR") || body.contains("error") {
+        return Err("Horizons returned error".to_string());
     }
 
-    // Missing data point
-    if let Err(e) = time_lookup {
-        return Err("No valid ephemeris data found".to_string());
+    // Empty response
+    if data_lines.is_empty() {
+        return Err("No ephemeris data found in Horizons response".to_string());
     }
 
 Testing
@@ -285,27 +223,6 @@ Mark tests with ``#[ignore]`` since they require:
 - API availability
 - Valid time range for the body
 
-Python Tests
-~~~~~~~~~~~~
-
-Integration tests verify the constraint evaluation with moving bodies:
-
-.. code-block:: python
-
-    def test_evaluate_moving_body_with_body():
-        # Uses mock DummyEphemeris that bypasses real queries
-        timestamps = [...]
-        ephem = DummyEphemeris(timestamps)
-        constraint = SunConstraint(min_angle=30)
-
-        result = constraint.evaluate_moving_body(
-            ephemeris=ephem,
-            body="499"  # Mars
-        )
-
-        # Verify constraint evaluation works
-        assert len(result.visibility) >= 0
-
 Type Hints
 ----------
 
@@ -317,8 +234,10 @@ Python type stubs (ephemeris.pyi) provide IDE support:
         def get_body(
             self,
             body: str,
-            spice_kernel: Optional[str] = None,
+            spice_kernel: str | None = None,
             use_horizons: bool = False,
+            *,
+            apparent: bool = False,
         ) -> SkyCoord:
             """Get SkyCoord for a body, with optional Horizons fallback."""
 
@@ -361,7 +280,7 @@ Potential improvements to the implementation:
 
 1. **Caching** — Store Horizons results locally to avoid repeated network calls
 2. **Batch Horizons queries** — Use async to query multiple bodies in parallel
-3. **Better interpolation** — Implement linear or spline interpolation
+3. **Better interpolation** — Implement spline interpolation
 4. **Custom time steps** — Allow specifying Horizons step size
 5. **Async API** — Expose async Horizons queries to Python (requires async support in PyO3)
 6. **Error recovery** — Retry logic for transient network failures
@@ -415,5 +334,4 @@ Related Documentation
 
 - **User Guide** → :doc:`ephemeris_horizons`
 - **Constraint System** → :doc:`planning_constraints`
-- **rhorizons** → https://github.com/nyx-space/rhorizons
 - **JPL Horizons** → https://ssd.jpl.nasa.gov/horizons/
