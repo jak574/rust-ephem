@@ -737,6 +737,9 @@ class RustConstraintMixin(BaseModel):
             n_roll_samples: Number of roll angles to sweep when ``target_roll`` is ``None``
                 and the constraint is roll-dependent.  Uniformly spaced over [0°, 360°).
                 Default :data:`DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
             apparent: Measure angles as the observer sees them (see
                 :meth:`in_constraint_elementwise`). Default ``False``.
 
@@ -891,6 +894,9 @@ class RustConstraintMixin(BaseModel):
             n_roll_samples: Number of roll angles to sweep when ``target_roll`` is ``None``
                 and the constraint is roll-dependent.  Uniformly spaced over [0°, 360°).
                 Default :data:`DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
             apparent: Measure angles as the observer sees them rather than
                 geometrically. The Earth, Sun and Moon are placed where their light
                 arrives from (reception light time, solar deflection and the
@@ -1193,7 +1199,9 @@ class RustConstraintMixin(BaseModel):
             target_rolls: Optional per-element spacecraft roll (degrees); ``None``
                 entries sweep ``n_roll_samples`` rolls for roll-dependent
                 constraints, as in :meth:`in_constraint_batch`.
-            n_roll_samples: Roll angles swept in the free-roll case.
+            n_roll_samples: Roll angles swept in the free-roll case. The
+                solar-optimal roll of every ``SolarRollConstraint`` in the tree is
+                tested as well.
             apparent: Measure angles as the observer sees them rather than
                 geometrically. The Earth, Sun and Moon are placed where their light
                 arrives from (reception light time, solar deflection and the
@@ -1317,7 +1325,9 @@ class RustConstraintMixin(BaseModel):
             target_rolls: Optional per-target spacecraft roll (degrees); ``None``
                 entries (or ``target_rolls=None``) sweep ``n_roll_samples`` rolls
                 for roll-dependent constraints, as in :meth:`in_constraint_batch`.
-            n_roll_samples: Roll angles swept in the free-roll case.
+            n_roll_samples: Roll angles swept in the free-roll case. The
+                solar-optimal roll of every ``SolarRollConstraint`` in the tree is
+                tested as well.
             apparent: Measure angles as the observer sees them rather than
                 geometrically (see :meth:`in_constraint_batch`).
 
@@ -1394,6 +1404,9 @@ class RustConstraintMixin(BaseModel):
             n_roll_samples: Number of roll angles to sweep when ``target_roll`` is ``None``
                 and the constraint is roll-dependent.  Uniformly spaced over [0°, 360°).
                 Default :data:`DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
             apparent: Measure angles as the observer sees them rather than
                 geometrically (see :meth:`in_constraint_batch`). Needs a planetary
                 SPICE kernel. Default ``False``.
@@ -1444,6 +1457,8 @@ class RustConstraintMixin(BaseModel):
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+                Only these rolls are tested: a band of valid rolls narrower than
+                the step can go unreported.
 
         Returns:
             List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
@@ -1556,6 +1571,9 @@ class RustConstraintMixin(BaseModel):
                 are present (uniformly spaced over [0°, 360°)).  Ignored when
                 ``target_roll`` is given or no pitch/yaw offset is defined.
                 Default :data:`DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
                 Can be reduced (e.g., 72 for 5° resolution) for faster evaluation.
             target_roll: Spacecraft roll angle (degrees) about the boresight +X axis.
                 When ``None`` (default), FoR sweeps all possible roll angles for
@@ -2831,6 +2849,13 @@ class SolarRollConstraint(RustConstraintMixin):
     reports "not violated" — it is only active when a specific roll angle is
     evaluated.  Use :meth:`~RustConstraintMixin.roll_range` to obtain the valid
     roll windows for a given pointing.
+
+    In a combined constraint evaluated without a roll, the tree is swept over
+    ``n_roll_samples`` uniform rolls and also tested at this constraint's
+    solar-optimal roll (:meth:`~rust_ephem.Ephemeris.solar_optimal_roll`), so
+    the allowed band is found however narrow it is.  Inside a
+    ``.boresight_offset(...)`` with a pitch or yaw the optimum is not tested,
+    because the line of sight then moves with the spacecraft roll.
 
     Attributes:
         type: Always "solar_roll"

@@ -882,6 +882,7 @@ Evaluation Methods
    :param int n_roll_samples: Number of roll angles to sweep when ``target_roll`` is ``None``
       and the constraint is roll-dependent.  Default :data:`DEFAULT_N_ROLL_SAMPLES`.
       Ignored when ``target_roll`` is given or the constraint is roll-independent.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: True if constraint is satisfied at the given time(s).
              Returns a single bool for a single time, or a list of bools for multiple times.
    :rtype: bool or list[bool]
@@ -933,6 +934,7 @@ Evaluation Methods
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+      Only these rolls are tested: a band of valid rolls narrower than the step can go unreported.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -963,6 +965,7 @@ Evaluation Methods
       roll states for boresight-offset constraints with non-zero pitch/yaw
       (default :data:`DEFAULT_N_ROLL_SAMPLES`). Ignored when ``target_roll`` is specified
       or when no pitch/yaw offset is present.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: Visible solid angle in steradians, range ``[0, 4π]``
    :rtype: float
    :raises ValueError: If exactly one of ``time`` or ``index`` is not provided
@@ -2881,6 +2884,7 @@ All Pydantic constraint models inherit these methods:
       and the constraint is roll-dependent.  Default
       :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
       Ignored when ``target_roll`` is given or the constraint is roll-independent.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: ConstraintResult containing violation windows and computed
       :ref:`constraint_values <constraint-values>`
    :rtype: ConstraintResult
@@ -2905,6 +2909,7 @@ All Pydantic constraint models inherit these methods:
    :param int n_roll_samples: Number of roll angles to sweep when a target has ``target_roll=None``
       and the constraint is roll-dependent. Default
       :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: List of ``ConstraintResult`` objects, one per input target, each with
       its own computed :ref:`constraint_values <constraint-values>`
    :rtype: list[ConstraintResult]
@@ -2929,6 +2934,7 @@ All Pydantic constraint models inherit these methods:
       and the constraint is roll-dependent. Default
       :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES`. Ignored when all ``target_rolls`` are
       fixed floats or the constraint is roll-independent.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: 2D numpy array of shape (n_targets, n_times) with boolean violation status
    :rtype: numpy.ndarray
 
@@ -3075,6 +3081,7 @@ take a ``datetime`` only.
       and the constraint is roll-dependent.  Default
       :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES`.  Ignored when ``target_roll``
       is given or the constraint is roll-independent.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :returns: True if constraint is satisfied at the given time(s). Returns a single bool
              for a single time, or a list of bools for multiple times.
    :rtype: bool or list[bool]
@@ -3102,6 +3109,7 @@ take a ``datetime`` only.
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+      Only these rolls are tested: a band of valid rolls narrower than the step can go unreported.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -3131,6 +3139,7 @@ take a ``datetime`` only.
       given or the constraint is roll-independent. Default
       :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
       Can be reduced (e.g., 72 for 5° resolution) for faster evaluation.
+      The solar-optimal roll of every ``SolarRollConstraint`` in the tree is tested as well.
    :param float target_roll: Spacecraft roll angle about +X (degrees).  When ``None``
       (default), sweeps all roll angles for boresight-offset FoR.
    :returns: Visible solid angle in steradians, range ``[0, 4π]``
@@ -3653,6 +3662,29 @@ whole tree at once, with each boresight offset keeping its own ``roll_deg``
 mounting angle, so several instruments stay in their fixed relative geometry
 as the spacecraft rolls.
 
+The tested rolls are ``n_roll_samples`` rolls uniformly spaced over
+[0°, 360°) and, for each sample, the solar-optimal roll of every
+``SolarRollConstraint`` in the tree (the roll
+``Ephemeris.solar_optimal_roll`` returns for that limit's ``panel_normal``).
+Uniform rolls are ``360 / n_roll_samples`` degrees apart and can step over a
+solar roll band narrower than that, alone or once other limits have cut it
+down; the optimum lies inside the band whatever its width. A sample is
+satisfied if any uniform roll or any of those optimum rolls satisfies the
+whole tree. Every method that sweeps does this: ``evaluate``,
+``evaluate_batch``, ``in_constraint``, ``in_constraint_batch``,
+``in_constraint_elementwise``, ``evaluate_elementwise``, ``evaluate_grid``,
+``violated_count``, ``visibility_windows``, ``route_around`` and
+``instantaneous_field_of_regard``.
+
+A limit wrapped in a ``.boresight_offset(...)`` that only turns it about the
+boresight (``roll_deg``, ``twist_deg``, either ``roll_reference``) contributes
+the spacecraft roll that gives it its optimum. One inside an offset with
+pitch or yaw contributes no roll: its line of sight moves with the spacecraft
+roll, so its optimum is not a single roll, and only the uniform rolls are
+tested for it. Other roll-dependent rules (a polygon field of view, an offset
+boresight) are still sampled at the uniform rolls only; raise
+``n_roll_samples`` if their clear ranges may be narrower than the step.
+
 Cause attribution comes out of that same sweep. Each sample gets a **witness
 roll**, and every leaf's cause state is read at that one shared orientation:
 
@@ -3662,6 +3694,12 @@ roll**, and every leaf's cause state is read at that one shared orientation:
 * when the sample is blocked at every roll, the roll leaving the fewest leaves
   violated - the closest the tree came to opening up. Ties go to the lowest
   roll angle, so the choice is deterministic.
+
+The uniform rolls are tried first, in increasing order. Only a sample none of
+them clears is then tried at the solar-optimal rolls, in the order the
+``SolarRollConstraint`` limits are written, by the same rule. A sample that
+is satisfied only at such a roll therefore has that roll as its witness, and
+no leaf is violated there.
 
 This matters whenever more than one roll-dependent leaf is combined, because
 the combined result is not decomposable into per-leaf answers: two leaves can

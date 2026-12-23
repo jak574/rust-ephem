@@ -549,6 +549,53 @@ impl BoresightOffsetEvaluator {
 }
 
 impl ConstraintEvaluator for BoresightOffsetEvaluator {
+    /// A mounting roll or twist turns the frame the child sees by a fixed
+    /// angle, which is taken off the child's own optimum. A free pitch or yaw
+    /// offset moves the child's line of sight with the spacecraft roll, so its
+    /// optimum is no single spacecraft roll: such a child contributes none.
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        if self.fixed_target_roll.is_some() || self.own_roll_is_free() {
+            return Ok(Vec::new());
+        }
+        let sun = match self.roll_reference {
+            RollReference::Sun => Some((
+                ephemeris.get_sun_positions_at_indices(Some(rows))?,
+                ephemeris.get_gcrs_positions_at_indices(Some(rows))?,
+            )),
+            RollReference::North => None,
+        };
+        let mut sight_ras = Vec::with_capacity(ras.len());
+        let mut sight_decs = Vec::with_capacity(ras.len());
+        let mut turns = Vec::with_capacity(ras.len());
+        for i in 0..ras.len() {
+            let sun_rel = sun.as_ref().map_or([0.0; 3], |(sun, observer)| {
+                std::array::from_fn(|k| sun[[i, k]] - observer[[i, k]])
+            });
+            let target = radec_to_unit_vector(ras[i], decs[i]);
+            let frame = self.offset_frame(&target, &sun_rel, self.rotation_params())?;
+            let (ra, dec) = Self::unit_vector_to_radec(&frame.sight);
+            sight_ras.push(ra);
+            sight_decs.push(dec);
+            // The roll the child sees at spacecraft roll zero.
+            turns.push(frame.roll_deg(self.twist_deg));
+        }
+        let mut rolls =
+            self.constraint
+                .solar_optimal_sweep_rolls(ephemeris, &sight_ras, &sight_decs, rows)?;
+        for limit in &mut rolls {
+            for (roll, turn) in limit.iter_mut().zip(&turns) {
+                *roll -= turn;
+            }
+        }
+        Ok(rolls)
+    }
+
     fn mask_diagonal(
         &self,
         ephemeris: &dyn EphemerisBase,

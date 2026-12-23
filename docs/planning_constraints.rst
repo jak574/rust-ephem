@@ -65,7 +65,8 @@ nearest-sample rule of ``ephem.index()`` and the exact-match rule of constraint
 evaluation. Time rounding and caching remain the caller's responsibility.
 
 ``target_roll=None`` uses the same coordinated roll sweep as
-``in_constraint_batch``: a direction is blocked only if every sampled roll
+``in_constraint_batch``: a direction is blocked only if every sampled roll,
+and the solar-optimal roll of every ``SolarRollConstraint`` in the tree,
 violates the constraint. Set ``target_roll`` for a fixed spacecraft roll, or
 adjust ``n_roll_samples`` (default 360). Roll is not interpolated by the router.
 
@@ -267,7 +268,9 @@ given, each sample is evaluated by sweeping roll angles and asking whether
 *any* orientation clears the tree. Cause tags then report each leaf's state at
 that sample's **witness roll** - the orientation the sweep settled on: the
 first swept roll that clears the whole tree, or, when the sample is blocked at
-every roll, the roll leaving the fewest leaves violated. Each side of a
+every roll, the roll leaving the fewest leaves violated. The swept rolls are
+the uniform ones followed by the solar-optimal roll of each
+``SolarRollConstraint`` in the tree. Each side of a
 boundary therefore describes an orientation the spacecraft could really hold,
 but the two sides need not share one: a window can open because the required
 attitude moved, not because any leaf changed at a fixed attitude.
@@ -576,6 +579,11 @@ controlled by the ``n_roll_samples`` parameter (default
 :data:`~rust_ephem.constraints.DEFAULT_N_ROLL_SAMPLES` = 360 ≈ 1° resolution).
 This is the conservative "is there any viable roll?" check.  Pass an explicit
 ``target_roll`` value to evaluate against a single commanded roll.
+
+A tree containing a ``SolarRollConstraint`` is also tested at that limit's
+solar-optimal roll for each sample, so its allowed band is found even when it
+is narrower than the sweep step (``tolerance_deg=0.2`` with the default 1°
+step, for instance).
 
 Instantaneous Field of Regard (steradians)
 ------------------------------------------

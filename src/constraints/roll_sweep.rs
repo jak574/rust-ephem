@@ -6,19 +6,33 @@ use ndarray::Array2;
 use pyo3::PyResult;
 use std::ops::{Index, IndexMut};
 
+type AttributedRollEvaluation<'a> =
+    dyn Fn(Option<RollCell>, f64) -> PyResult<super::core::BatchWithCauses> + 'a;
+
 /// Prepared attributed sweep, owned by one evaluation only. Cached results are
 /// safe without fingerprints because the ephemeris and targets stay borrowed.
-pub struct PreparedAttributedRollEvaluator<'a>(
-    Box<dyn Fn(f64) -> PyResult<super::core::BatchWithCauses> + 'a>,
-);
+pub struct PreparedAttributedRollEvaluator<'a>(Box<AttributedRollEvaluation<'a>>);
 
 impl<'a> PreparedAttributedRollEvaluator<'a> {
-    pub fn new(f: impl Fn(f64) -> PyResult<super::core::BatchWithCauses> + 'a) -> Self {
+    /// `f(None, roll)` evaluates the whole grid at a roll; `f(Some(cell), roll)`
+    /// gives the same result for that cell alone, as 1 x 1 masks.
+    pub fn new(
+        f: impl Fn(Option<RollCell>, f64) -> PyResult<super::core::BatchWithCauses> + 'a,
+    ) -> Self {
         Self(Box::new(f))
     }
 
     pub fn evaluate(&self, roll: f64) -> PyResult<super::core::BatchWithCauses> {
-        (self.0)(roll)
+        (self.0)(None, roll)
+    }
+
+    /// One cell of the grid at a roll of its own.
+    pub fn evaluate_cell(
+        &self,
+        cell: RollCell,
+        roll: f64,
+    ) -> PyResult<super::core::BatchWithCauses> {
+        (self.0)(Some(cell), roll)
     }
 }
 
@@ -39,8 +53,17 @@ pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
             indices,
             Some(EvaluationRoll::Sweep(0.0)),
         )?;
-        return Ok(PreparedAttributedRollEvaluator::new(move |_| {
-            Ok(result.clone())
+        return Ok(PreparedAttributedRollEvaluator::new(move |cell, _| {
+            let Some(cell) = cell else {
+                return Ok(result.clone());
+            };
+            let one = |mask: &Array2<bool>| Array2::from_elem((1, 1), mask[cell]);
+            Ok(super::core::BatchWithCauses {
+                violated: one(&result.violated),
+                named: (result.named.iter())
+                    .map(|(key, mask)| (key.clone(), one(mask)))
+                    .collect(),
+            })
         }));
     }
     if let Some(prepared) =
@@ -48,13 +71,18 @@ pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
     {
         return Ok(prepared);
     }
-    Ok(PreparedAttributedRollEvaluator::new(move |roll| {
+    Ok(PreparedAttributedRollEvaluator::new(move |cell, roll| {
+        let roll = Some(EvaluationRoll::Sweep(roll));
+        let Some((i, j)) = cell else {
+            return evaluator.in_constraint_batch_with_causes(ephemeris, ras, decs, indices, roll);
+        };
+        let time = indices.map_or(j, |idx| idx[j]);
         evaluator.in_constraint_batch_with_causes(
             ephemeris,
-            ras,
-            decs,
-            indices,
-            Some(EvaluationRoll::Sweep(roll)),
+            &ras[i..=i],
+            &decs[i..=i],
+            Some(&[time]),
+            roll,
         )
     }))
 }
@@ -101,25 +129,37 @@ pub fn prepare_attributed_leaf<'a, T: ConstraintEvaluator + ?Sized>(
         chunks.push((start, end, prepared));
     }
     let tag = super::core::value_key_prefix(&evaluator.name());
-    Ok(Some(PreparedAttributedRollEvaluator::new(move |roll| {
-        let mut values = vec![false; len];
-        for (start, end, prepared) in &chunks {
-            let cells: Vec<_> = (*start..*end)
-                .map(|index| (index / n_columns, index % n_columns))
-                .collect();
-            let chunk = prepared.evaluate(&cells, roll)?;
-            values[*start..*end].copy_from_slice(&chunk);
-        }
-        let violated = if time_invariant {
-            Array2::from_shape_fn((n_targets, n_times), |(i, _)| values[i])
-        } else {
-            Array2::from_shape_vec((n_targets, n_times), values).unwrap()
-        };
-        Ok(super::core::BatchWithCauses {
-            named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
-            violated,
-        })
-    })))
+    Ok(Some(PreparedAttributedRollEvaluator::new(
+        move |cell, roll| {
+            if let Some((i, j)) = cell {
+                let column = if time_invariant { 0 } else { j };
+                let (_, _, prepared) = &chunks[(i * n_columns + column) / MAX_PREPARED_CELLS];
+                let violated =
+                    Array2::from_elem((1, 1), prepared.evaluate(&[(i, column)], roll)?[0]);
+                return Ok(super::core::BatchWithCauses {
+                    named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
+                    violated,
+                });
+            }
+            let mut values = vec![false; len];
+            for (start, end, prepared) in &chunks {
+                let cells: Vec<_> = (*start..*end)
+                    .map(|index| (index / n_columns, index % n_columns))
+                    .collect();
+                let chunk = prepared.evaluate(&cells, roll)?;
+                values[*start..*end].copy_from_slice(&chunk);
+            }
+            let violated = if time_invariant {
+                Array2::from_shape_fn((n_targets, n_times), |(i, _)| values[i])
+            } else {
+                Array2::from_shape_vec((n_targets, n_times), values).unwrap()
+            };
+            Ok(super::core::BatchWithCauses {
+                named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
+                violated,
+            })
+        },
+    )))
 }
 
 pub type RollCell = (usize, usize);
@@ -213,6 +253,19 @@ pub fn prepare<'a, T: ConstraintEvaluator + ?Sized>(
         None
     };
     Ok(PreparedRollEvaluator::new(move |cells, roll| {
+        // A cell tried alone, at a roll of its own, is evaluated without the
+        // rest of its chunk.
+        if let (None, &[(i, j)]) = (&independent_mask, cells) {
+            let time = time_indices.map_or(j, |idx| idx[j]);
+            let mask = evaluator.in_constraint_batch_at_roll(
+                ephemeris,
+                &ras[i..=i],
+                &decs[i..=i],
+                Some(&[time]),
+                EvaluationRoll::Sweep(roll),
+            )?;
+            return Ok(vec![mask[[0, 0]]]);
+        }
         let mask;
         let mask = match &independent_mask {
             Some(mask) => mask,
@@ -271,11 +324,50 @@ impl<T> IndexMut<RollCell> for PreparedGrid<T> {
     }
 }
 
+/// Whether a sweep of `evaluator` tests any roll besides its uniform
+/// candidates: whether the tree holds a free solar roll limit.
+pub fn has_optimum_rolls<T: ConstraintEvaluator + ?Sized>(
+    evaluator: &T,
+    ephemeris: &dyn EphemerisBase,
+) -> PyResult<bool> {
+    // One list per limit, even for no elements.
+    let limits = evaluator.solar_optimal_sweep_rolls(ephemeris, &[], &[], &[])?;
+    Ok(!limits.is_empty())
+}
+
+/// The spacecraft rolls a sweep of `evaluator` tests at `cells` of the grid
+/// besides its uniform candidates: one list per free solar roll limit of the
+/// tree, in cell order (`ConstraintEvaluator::solar_optimal_sweep_rolls`).
+pub fn optimum_rolls<T: ConstraintEvaluator + ?Sized>(
+    evaluator: &T,
+    ephemeris: &dyn EphemerisBase,
+    ras: &[f64],
+    decs: &[f64],
+    time_indices: Option<&[usize]>,
+    cells: &[RollCell],
+) -> PyResult<Vec<Vec<f64>>> {
+    if !has_optimum_rolls(evaluator, ephemeris)? {
+        return Ok(Vec::new());
+    }
+    let cell_ras: Vec<_> = cells.iter().map(|&(i, _)| ras[i]).collect();
+    let cell_decs: Vec<_> = cells.iter().map(|&(i, _)| decs[i]).collect();
+    let rows: Vec<_> = cells
+        .iter()
+        .map(|&(_, j)| time_indices.map_or(j, |idx| idx[j]))
+        .collect();
+    evaluator.solar_optimal_sweep_rolls(ephemeris, &cell_ras, &cell_decs, &rows)
+}
+
+/// Sweep the active cells of `result` over the uniform rolls, then try each
+/// cell still violated at its own `optimum_rolls` (one list per solar roll
+/// limit, in the order of the cells given): a solar roll band can lie
+/// between two uniform rolls.
 pub fn sweep_chunks<'a>(
     result: &mut Array2<bool>,
     active_value: bool,
     n_roll_samples: usize,
     mut prepare: impl FnMut(&[RollCell]) -> PyResult<PreparedRollEvaluator<'a>>,
+    optimum_rolls: impl Fn(&[RollCell]) -> PyResult<Vec<Vec<f64>>>,
 ) -> PyResult<()> {
     let n_times = result.ncols();
     for start in (0..result.len()).step_by(MAX_PREPARED_CELLS) {
@@ -293,19 +385,30 @@ pub fn sweep_chunks<'a>(
         for &cell in &cells {
             result[cell] = true;
         }
-        sweep(&prepared, cells, result, n_roll_samples)?;
+        let cells = sweep(&prepared, cells, result, n_roll_samples)?;
+        if cells.is_empty() {
+            continue;
+        }
+        for rolls in optimum_rolls(&cells)? {
+            for (&cell, roll) in cells.iter().zip(rolls) {
+                if result[cell] && !prepared.evaluate(&[cell], roll)?[0] {
+                    result[cell] = false;
+                }
+            }
+        }
     }
     Ok(())
 }
 
-/// Keep only cells still violated after each candidate roll. Cleared cells never
-/// need another geometry calculation, but all children share each candidate roll.
+/// Keep only cells still violated after each candidate roll, and return them.
+/// Cleared cells never need another geometry calculation, but all children
+/// share each candidate roll.
 pub fn sweep(
     prepared: &PreparedRollEvaluator<'_>,
     mut cells: Vec<RollCell>,
     result: &mut Array2<bool>,
     n_roll_samples: usize,
-) -> PyResult<()> {
+) -> PyResult<Vec<RollCell>> {
     for step in 0..n_roll_samples {
         if cells.is_empty() {
             break;
@@ -321,7 +424,7 @@ pub fn sweep(
             violated
         });
     }
-    Ok(())
+    Ok(cells)
 }
 
 #[cfg(test)]
@@ -453,6 +556,15 @@ mod tests {
                         leaf.name()
                     );
                     assert_eq!(actual.named, expected.named, "{} at {roll}", leaf.name());
+                    // Each cell evaluated alone is its cell of the grid.
+                    for (cell, &violated) in expected.violated.indexed_iter() {
+                        let one = prepared.evaluate_cell(cell, roll).unwrap();
+                        assert_eq!(one.violated[[0, 0]], violated);
+                        assert_eq!(one.named.len(), expected.named.len());
+                        for (key, mask) in &expected.named {
+                            assert_eq!(one.named[key][[0, 0]], mask[cell], "{key}");
+                        }
+                    }
                 }
             }
         }
@@ -560,9 +672,13 @@ mod tests {
             dependent: false,
         };
         let mut result = Array2::from_elem((ras.len(), 13), true);
-        sweep_chunks(&mut result, true, 12, |cells| {
-            prepare(&leaf, &eph, &ras, &decs, None, cells)
-        })
+        sweep_chunks(
+            &mut result,
+            true,
+            12,
+            |cells| prepare(&leaf, &eph, &ras, &decs, None, cells),
+            |_| Ok(Vec::new()),
+        )
         .unwrap();
         let work = leaf.cells.load(Ordering::Relaxed);
         assert!(work >= result.len());
@@ -639,15 +755,66 @@ mod tests {
     }
 
     #[test]
+    fn cells_no_uniform_roll_clears_are_tried_at_their_own_rolls() {
+        // Row i is clear only within 0.1 degrees of roll i + 0.5.
+        let band = |cells: &[RollCell], roll: f64| {
+            Ok(cells
+                .iter()
+                .map(|&(i, _)| (roll - (i as f64 + 0.5)).abs() > 0.1)
+                .collect())
+        };
+        let own_rolls = |cells: &[RollCell]| -> Vec<f64> {
+            cells.iter().map(|&(i, _)| i as f64 + 0.5).collect()
+        };
+        let tried = RefCell::new(Vec::new());
+        let mut result = Array2::from_elem((3, 2), true);
+        result[[1, 1]] = false;
+        sweep_chunks(
+            &mut result,
+            true,
+            360,
+            |_| Ok(PreparedRollEvaluator::new(band)),
+            |cells| {
+                tried.borrow_mut().push(cells.to_vec());
+                // The first list misses every band; the second is each cell's own.
+                Ok(vec![vec![200.0; cells.len()], own_rolls(cells)])
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            *tried.borrow(),
+            vec![vec![(0, 0), (0, 1), (1, 0), (2, 0), (2, 1)]]
+        );
+        assert!(result.iter().all(|&v| !v));
+
+        let mut result = Array2::from_elem((3, 2), true);
+        sweep_chunks(
+            &mut result,
+            true,
+            360,
+            |_| Ok(PreparedRollEvaluator::new(band)),
+            |_| Ok(Vec::new()),
+        )
+        .unwrap();
+        assert!(result.iter().all(|&v| v));
+    }
+
+    #[test]
     fn geometry_is_prepared_in_bounded_chunks() {
         let sizes = RefCell::new(Vec::new());
         let mut result = Array2::from_elem((5042, 13), false);
-        sweep_chunks(&mut result, false, 12, |cells| {
-            sizes.borrow_mut().push(cells.len());
-            Ok(PreparedRollEvaluator::new(|cells, _| {
-                Ok(vec![false; cells.len()])
-            }))
-        })
+        sweep_chunks(
+            &mut result,
+            false,
+            12,
+            |cells| {
+                sizes.borrow_mut().push(cells.len());
+                Ok(PreparedRollEvaluator::new(|cells, _| {
+                    Ok(vec![false; cells.len()])
+                }))
+            },
+            |_| Ok(Vec::new()),
+        )
         .unwrap();
         assert_eq!(*sizes.borrow(), vec![MAX_PREPARED_CELLS, 10]);
         assert!(result.iter().all(|&v| !v));

@@ -5,7 +5,9 @@ overridden by ``BrightStar`` (cached projections), ``SolarRoll`` (closed-form
 optimum), and the ``AND``/``OR`` combinators (roll-independent child
 hoisting).  Each override should agree with a simpler "AND across
 ``n_roll_samples`` fixed-roll batches" oracle, since both compute "violated
-at every sampled roll" over the same uniformly-spaced roll grid.
+at every sampled roll" over the same uniformly-spaced roll grid.  A tree with
+a ``SolarRoll`` is also tested at that limit's optimum roll, so its oracle
+includes that roll too.
 
 The grid is kept small (3 times, 4-5 targets, 12 rolls) so the
 ``O(n_roll_samples)`` oracle stays cheap.
@@ -59,6 +61,27 @@ def _per_roll_and(
         acc = result if acc is None else (acc & result)
     assert acc is not None
     return acc
+
+
+def _at_solar_optimum(
+    constraint: Any,
+    ephem: rust_ephem.TLEEphemeris,
+    ras: list[float],
+    decs: list[float],
+    indices: list[int],
+    panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+) -> npt.NDArray[np.bool_]:
+    """The fixed-roll result with every sample at its own solar-optimal roll."""
+    columns = []
+    for index in indices:
+        when = ephem.timestamp[index]
+        rolls = ephem.solar_optimal_roll(ras, decs, when, panel_normal=panel_normal)
+        columns.append(
+            constraint.in_constraint_batch(
+                ephem, ras, decs, indices=[index], target_rolls=rolls.tolist()
+            )[:, 0]
+        )
+    return np.stack(columns, axis=1)
 
 
 def _swept(
@@ -127,19 +150,23 @@ class TestBareSolarRollSweep:
         tle_ephemeris: rust_ephem.TLEEphemeris,
         panel_normal: tuple[float, float, float],
     ) -> None:
-        # tolerance_deg=5° with a 30° grid: violated when the optimum's phase
-        # mod 30° lies in (5°, 25°), giving mixed True/False over the target
-        # grid below.
+        # tolerance_deg=5° with a 30° grid: the uniform rolls miss the band when
+        # the optimum's phase mod 30° lies in (5°, 25°), which it does for some
+        # of the target grid below. The optimum itself is swept too, so the
+        # limit alone always has a clear roll.
         c = SolarRollConstraint(tolerance_deg=5.0, panel_normal=panel_normal)
         ras = [10.0, 90.0, 170.0, 250.0, 330.0]
         decs = [0.0, 30.0, -30.0, 60.0, -60.0]
 
         swept = _swept(c, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES)
-        oracle = _per_roll_and(c, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES)
+        uniform = _per_roll_and(c, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES)
+        oracle = uniform & _at_solar_optimum(
+            c, tle_ephemeris, ras, decs, _INDICES, panel_normal
+        )
 
         assert swept.shape == (len(ras), len(_INDICES))
         np.testing.assert_array_equal(swept, oracle)
-        assert swept.any() and not swept.all()
+        assert uniform.any() and not swept.any()
 
 
 class TestAndMixedHoisting:
@@ -158,12 +185,17 @@ class TestAndMixedHoisting:
         decs = [0.0, 30.0, -30.0, 60.0, -60.0]
 
         swept = _swept(combined, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES)
-        oracle = _per_roll_and(
+        uniform = _per_roll_and(
             combined, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES
+        )
+        oracle = uniform & _at_solar_optimum(
+            combined, tle_ephemeris, ras, decs, _INDICES
         )
 
         np.testing.assert_array_equal(swept, oracle)
-        assert swept.any() and not swept.all()
+        # Violated only where both are, and the solar roll limit never is at
+        # its optimum: the uniform rolls alone would report violations.
+        assert uniform.any() and not swept.any()
 
 
 class TestOrMixedHoisting:
@@ -185,7 +217,7 @@ class TestOrMixedHoisting:
         swept = _swept(combined, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES)
         oracle = _per_roll_and(
             combined, tle_ephemeris, ras, decs, _N_ROLL_SAMPLES, _INDICES
-        )
+        ) & _at_solar_optimum(combined, tle_ephemeris, ras, decs, _INDICES)
 
         np.testing.assert_array_equal(swept, oracle)
         assert swept.any() and not swept.all()

@@ -341,6 +341,19 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         super::roll_sweep::prepare_attributed_leaf(self, ephemeris, ras, decs, indices, false)
     }
 
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        if self.roll_deg.is_some() {
+            return Ok(Vec::new());
+        }
+        solar_optimal_rolls(ephemeris, ras, decs, rows, self.panel_normal).map(|rolls| vec![rolls])
+    }
+
     fn prepare_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn EphemerisBase,
@@ -515,11 +528,9 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         )
     }
 
-    /// Whether a (target, time) pair is violated at *every* sampled roll over [0°, 360°)
-    /// is fully determined by the optimal roll — independent of the candidate roll.
-    /// The default trait implementation re-runs `in_constraint_batch_at_roll` `n_roll_samples`
-    /// times (recomputing every optimal roll from scratch on each pass); here we compute
-    /// the optimum once per cell and reduce the per-cell test to a single mod operation.
+    /// A sweep also tests the optimum itself (`solar_optimal_sweep_rolls`), where a
+    /// free limit is satisfied: only a negative tolerance excludes every roll. The
+    /// default trait implementation would sweep the uniform rolls to find that out.
     fn in_constraint_batch_constrained_at_every_roll(
         &self,
         ephemeris: &dyn EphemerisBase,
@@ -539,13 +550,12 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         let n_times = times_filtered.len();
         let mut result = Array2::<bool>::from_elem((n_targets, n_times), false);
 
-        if n_targets == 0 || n_times == 0 || n_roll_samples == 0 {
+        if n_targets == 0 || n_times == 0 || n_roll_samples == 0 || self.tolerance_deg >= 0.0 {
             return Ok(result);
         }
 
         let sun = ephemeris.get_sun_positions()?;
         let obs = ephemeris.get_gcrs_positions()?;
-        let step = 360.0 / n_roll_samples as f64;
 
         for j in 0..n_targets {
             let target = radec_to_unit(target_ras[j], target_decs[j]);
@@ -562,24 +572,17 @@ impl ConstraintEvaluator for SolarRollEvaluator {
                 } else {
                     [v[0] / n, v[1] / n, v[2] / n]
                 };
-                if roll_is_unconstrained(&target, &sun_unit, self.panel_normal) {
-                    continue;
-                }
-                let opt = solar_optimal_roll_deg(&target, &sun_unit, self.panel_normal);
-                let phase = opt.rem_euclid(step);
-                let min_dist = phase.min(step - phase);
-                if min_dist > self.tolerance_deg {
-                    result[[j, i]] = true;
-                }
+                // The nearest tested roll is the optimum, at distance zero.
+                result[[j, i]] = !roll_is_unconstrained(&target, &sun_unit, self.panel_normal)
+                    && 0.0 > self.tolerance_deg;
             }
         }
 
         Ok(result)
     }
 
-    /// Same optimisation as `in_constraint_batch_constrained_at_every_roll` for the
-    /// FoR sweep path: compute the optimal roll once per target and reduce the
-    /// per-roll test to a constant-time modular comparison.
+    /// Same shortcut as `in_constraint_batch_constrained_at_every_roll` for the
+    /// FoR sweep path.
     fn field_of_regard_violated_batch(
         &self,
         ephemeris: &dyn EphemerisBase,
@@ -600,7 +603,7 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         }
 
         let n_targets = target_unit_vectors.nrows();
-        if n_targets == 0 || n_roll_samples == 0 {
+        if n_targets == 0 || n_roll_samples == 0 || self.tolerance_deg >= 0.0 {
             return Ok(vec![false; n_targets]);
         }
 
@@ -618,7 +621,6 @@ impl ConstraintEvaluator for SolarRollEvaluator {
             [v[0] / n, v[1] / n, v[2] / n]
         };
 
-        let step = 360.0 / n_roll_samples as f64;
         let mut result = vec![false; n_targets];
         for i in 0..n_targets {
             let target = [
@@ -626,15 +628,8 @@ impl ConstraintEvaluator for SolarRollEvaluator {
                 target_unit_vectors[[i, 1]],
                 target_unit_vectors[[i, 2]],
             ];
-            if roll_is_unconstrained(&target, &sun_unit, self.panel_normal) {
-                continue;
-            }
-            let opt = solar_optimal_roll_deg(&target, &sun_unit, self.panel_normal);
-            let phase = opt.rem_euclid(step);
-            let min_dist = phase.min(step - phase);
-            if min_dist > self.tolerance_deg {
-                result[i] = true;
-            }
+            result[i] = !roll_is_unconstrained(&target, &sun_unit, self.panel_normal)
+                && 0.0 > self.tolerance_deg;
         }
         Ok(result)
     }

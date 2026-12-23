@@ -1602,6 +1602,8 @@ impl PyConstraint {
     ///     n_roll_samples (int, optional): Number of roll angles swept uniformly over
     ///         [0°, 360°) in that free-roll case.  Ignored when `target_roll` is given
     ///         or the constraint does not depend on roll.
+    ///         The solar-optimal roll of every solar roll limit in the tree is
+    ///         tested as well, so a band narrower than the step is not missed.
     ///
     /// Returns:
     ///     ConstraintResult: Result containing violation windows

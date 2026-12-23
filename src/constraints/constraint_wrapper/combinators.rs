@@ -497,11 +497,15 @@ fn prepare_children_with_causes<'a>(
         .map(|child| roll_sweep::prepare_with_causes(&**child, ephemeris, ras, decs, indices))
         .collect::<PyResult<Vec<_>>>()?;
     Ok(roll_sweep::PreparedAttributedRollEvaluator::new(
-        move |roll| {
-            let mut counts = Array2::zeros((ras.len(), n_times));
+        move |cell, roll| {
+            let shape = cell.map_or((ras.len(), n_times), |_| (1, 1));
+            let mut counts = Array2::zeros(shape);
             let mut named = HashMap::new();
             for child in &prepared {
-                let result = child.evaluate(roll)?;
+                let result = match cell {
+                    Some(cell) => child.evaluate_cell(cell, roll)?,
+                    None => child.evaluate(roll)?,
+                };
                 counts.zip_mut_with(&result.violated, |count, &v| *count += usize::from(v));
                 for (key, mask) in sorted_entries(result.named) {
                     insert_no_collision(&mut named, key, mask);
@@ -537,6 +541,21 @@ fn prepare_children<'a>(
         }
         Ok(counts.into_iter().map(&accept).collect())
     }))
+}
+
+/// The solar-optimal sweep rolls of every child, in child order.
+fn children_solar_optimal_sweep_rolls<'a>(
+    children: impl IntoIterator<Item = &'a dyn ConstraintEvaluator>,
+    ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+    ras: &[f64],
+    decs: &[f64],
+    rows: &[usize],
+) -> PyResult<Vec<Vec<f64>>> {
+    let mut rolls = Vec::new();
+    for child in children {
+        rolls.extend(child.solar_optimal_sweep_rolls(ephemeris, ras, decs, rows)?);
+    }
+    Ok(rolls)
 }
 
 /// Hoist independent siblings, then sweep only cells whose answer still depends
@@ -586,7 +605,7 @@ fn sweep_combination(
         return Ok(independent);
     }
     let mut result = independent;
-    roll_sweep::sweep_chunks(&mut result, is_and, n_roll_samples, |cells| {
+    let prepare = |cells: &[RollCell]| {
         let prepared: Vec<_> = dependent
             .iter()
             .map(|child| roll_sweep::prepare(*child, ephemeris, ras, decs, time_indices, cells))
@@ -600,7 +619,23 @@ fn sweep_combination(
             }
             Ok(result)
         }))
-    })?;
+    };
+    // The dependent children share each roll, the solar-optimal ones included.
+    let optimum_rolls = |cells: &[RollCell]| {
+        let mut rolls = Vec::new();
+        for child in &dependent {
+            rolls.extend(roll_sweep::optimum_rolls(
+                *child,
+                ephemeris,
+                ras,
+                decs,
+                time_indices,
+                cells,
+            )?);
+        }
+        Ok(rolls)
+    };
+    roll_sweep::sweep_chunks(&mut result, is_and, n_roll_samples, prepare, optimum_rolls)?;
     Ok(result)
 }
 
@@ -1026,6 +1061,17 @@ pub(super) struct AndEvaluator {
 }
 
 impl ConstraintEvaluator for AndEvaluator {
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let children = self.constraints.iter().map(|child| &**child);
+        children_solar_optimal_sweep_rolls(children, ephemeris, ras, decs, rows)
+    }
+
     fn prepare_attributed_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -1411,12 +1457,14 @@ impl ConstraintEvaluator for AndEvaluator {
         }
         // The decomposition needs each child's own "violated at every roll".
         // A child that only follows a sweep (stray light) has none: alone it
-        // is evaluated at its nominal attitude. Sweep such a tree jointly.
+        // is evaluated at its nominal attitude. Sweep such a tree jointly, and
+        // one with a solar roll limit, whose optimum every child must be tried at.
         if self.is_roll_dependent()
-            && self
+            && (self
                 .constraints
                 .iter()
                 .any(|c| c.follows_sweep_roll() && !c.is_roll_dependent())
+                || roll_sweep::has_optimum_rolls(self, ephemeris)?)
         {
             let (ras, decs) = unit_vectors_to_radec_batch(target_unit_vectors);
             let result = sweep_combination(
@@ -1562,6 +1610,17 @@ pub(super) struct OrEvaluator {
 }
 
 impl ConstraintEvaluator for OrEvaluator {
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let children = self.constraints.iter().map(|child| &**child);
+        children_solar_optimal_sweep_rolls(children, ephemeris, ras, decs, rows)
+    }
+
     fn prepare_attributed_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -2098,6 +2157,17 @@ pub(super) struct NotEvaluator {
 }
 
 impl ConstraintEvaluator for NotEvaluator {
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        self.constraint
+            .solar_optimal_sweep_rolls(ephemeris, ras, decs, rows)
+    }
+
     fn prepare_attributed_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -2108,8 +2178,11 @@ impl ConstraintEvaluator for NotEvaluator {
         let inner =
             roll_sweep::prepare_with_causes(&*self.constraint, ephemeris, ras, decs, indices)?;
         Ok(Some(roll_sweep::PreparedAttributedRollEvaluator::new(
-            move |roll| {
-                let inner = inner.evaluate(roll)?;
+            move |cell, roll| {
+                let inner = match cell {
+                    Some(cell) => inner.evaluate_cell(cell, roll)?,
+                    None => inner.evaluate(roll)?,
+                };
                 Ok(BatchWithCauses {
                     violated: inner.violated.mapv(|v| !v),
                     named: inner
@@ -2472,6 +2545,17 @@ pub(super) struct XorEvaluator {
 }
 
 impl ConstraintEvaluator for XorEvaluator {
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let children = self.constraints.iter().map(|child| &**child);
+        children_solar_optimal_sweep_rolls(children, ephemeris, ras, decs, rows)
+    }
+
     fn prepare_attributed_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -2874,6 +2958,17 @@ pub(super) struct AtLeastEvaluator {
 }
 
 impl ConstraintEvaluator for AtLeastEvaluator {
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let children = self.constraints.iter().map(|child| &**child);
+        children_solar_optimal_sweep_rolls(children, ephemeris, ras, decs, rows)
+    }
+
     fn prepare_attributed_roll_sweep<'a>(
         &'a self,
         ephemeris: &'a dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -3309,7 +3404,9 @@ mod attributed_sweep_tests {
             let n_times = batch_n_times(eph, indices)?;
             Ok(Array2::from_shape_fn((ras.len(), n_times), |(i, j)| {
                 if self.dependent {
-                    (roll.degrees() as usize / 15 + i + indices.map_or(j, |idx| idx[j]))
+                    // Keyed on the target itself so a cell alone gives its grid value.
+                    let target = ras[i] as usize / 90;
+                    (roll.degrees() as usize / 15 + target + indices.map_or(j, |idx| idx[j]))
                         .is_multiple_of(3)
                 } else {
                     eph.data().gcrs.as_ref().unwrap()[[0, 0]] < 0.0
@@ -3403,6 +3500,15 @@ mod attributed_sweep_tests {
             let actual = prepared.evaluate(roll).unwrap();
             assert_eq!(actual.violated, expected.violated);
             assert_eq!(actual.named, expected.named);
+            // Each cell evaluated alone is its cell of the grid.
+            for (cell, &violated) in expected.violated.indexed_iter() {
+                let one = prepared.evaluate_cell(cell, roll).unwrap();
+                assert_eq!(one.violated[[0, 0]], violated);
+                assert_eq!(one.named.len(), expected.named.len());
+                for (key, mask) in &expected.named {
+                    assert_eq!(one.named[key][[0, 0]], mask[cell], "{key}");
+                }
+            }
         }
     }
 }

@@ -1192,6 +1192,21 @@ pub trait ConstraintEvaluator: Send + Sync {
         self.is_roll_dependent()
     }
 
+    /// The spacecraft rolls (degrees) at which the free solar roll limits of
+    /// this tree are at their optimum: one list per limit, with one roll per
+    /// element (`ras[i]`, `decs[i]`, ephemeris row `rows[i]`). A sweep tests
+    /// them besides its uniform candidates, which can step over a band
+    /// narrower than their spacing.
+    fn solar_optimal_sweep_rolls(
+        &self,
+        _ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        _ras: &[f64],
+        _decs: &[f64],
+        _rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        Ok(Vec::new())
+    }
+
     /// Evaluate violated-per-direction for a *single* roll angle, at one timestamp.
     ///
     /// Returns one bool per target direction: `true` = violated at this roll,
@@ -1273,9 +1288,22 @@ pub trait ConstraintEvaluator: Send + Sync {
             crate::utils::vector_math::unit_vectors_to_radec_batch(target_unit_vectors);
         let indices = [time_index];
         let mut result = Array2::from_elem((n_targets, 1), true);
-        super::roll_sweep::sweep_chunks(&mut result, true, n_roll_samples, |cells| {
-            super::roll_sweep::prepare(self, ephemeris, &ras, &decs, Some(&indices), cells)
-        })?;
+        super::roll_sweep::sweep_chunks(
+            &mut result,
+            true,
+            n_roll_samples,
+            |cells| super::roll_sweep::prepare(self, ephemeris, &ras, &decs, Some(&indices), cells),
+            |cells| {
+                super::roll_sweep::optimum_rolls(
+                    self,
+                    ephemeris,
+                    &ras,
+                    &decs,
+                    Some(&indices),
+                    cells,
+                )
+            },
+        )?;
         Ok(result.column(0).to_vec())
     }
 
@@ -1332,16 +1360,31 @@ pub trait ConstraintEvaluator: Send + Sync {
             None => ephemeris.get_times()?.len(),
         };
         let mut result = Array2::from_elem((target_ras.len(), n_times), true);
-        super::roll_sweep::sweep_chunks(&mut result, true, n_roll_samples, |cells| {
-            super::roll_sweep::prepare(
-                self,
-                ephemeris,
-                target_ras,
-                target_decs,
-                time_indices,
-                cells,
-            )
-        })?;
+        super::roll_sweep::sweep_chunks(
+            &mut result,
+            true,
+            n_roll_samples,
+            |cells| {
+                super::roll_sweep::prepare(
+                    self,
+                    ephemeris,
+                    target_ras,
+                    target_decs,
+                    time_indices,
+                    cells,
+                )
+            },
+            |cells| {
+                super::roll_sweep::optimum_rolls(
+                    self,
+                    ephemeris,
+                    target_ras,
+                    target_decs,
+                    time_indices,
+                    cells,
+                )
+            },
+        )?;
         Ok(result)
     }
 
@@ -1391,6 +1434,12 @@ pub struct BatchWithCauses {
 /// * failing that (the cell is violated at every roll), the roll that leaves the
 ///   fewest leaf tags violated, i.e. the closest the tree came to opening up. Ties
 ///   go to the lowest roll angle, so the choice is deterministic.
+///
+/// A cell that no uniform roll clears is then tried, by the same rule, at the
+/// solar-optimal roll of each free solar roll limit in the tree
+/// (`ConstraintEvaluator::solar_optimal_sweep_rolls`), in the order the limits
+/// are written: the uniform rolls can step over a band narrower than their
+/// spacing.
 ///
 /// Both outputs come from the same pass: `violated` is the AND of the per-roll
 /// combined masks, exactly as `in_constraint_batch_constrained_at_every_roll`
@@ -1499,6 +1548,41 @@ pub fn sweep_rolls_with_attribution(
                         }
                     },
                 );
+            }
+        }
+    }
+
+    if let Some(violated) = violated.as_mut() {
+        let open: Vec<_> = settled
+            .indexed_iter()
+            .filter_map(|(cell, &settled)| (!settled).then_some(cell))
+            .collect();
+        let optimum_rolls = super::roll_sweep::optimum_rolls(
+            evaluator,
+            ephemeris,
+            target_ras,
+            target_decs,
+            time_indices,
+            &open,
+        )?;
+        for rolls in optimum_rolls {
+            for (&(i, j), roll) in open.iter().zip(rolls) {
+                if settled[[i, j]] {
+                    continue;
+                }
+                let step = prepared.as_ref().unwrap().evaluate_cell((i, j), roll)?;
+                let satisfied = !step.violated[[0, 0]];
+                let count = step.named.values().filter(|mask| mask[[0, 0]]).count();
+                if satisfied || count < best_violated_tags[[i, j]] {
+                    best_violated_tags[[i, j]] = count;
+                    settled[[i, j]] = satisfied;
+                    violated[[i, j]] &= !satisfied;
+                    for (key, mask) in &mut named {
+                        if let Some(step_mask) = step.named.get(key) {
+                            mask[[i, j]] = step_mask[[0, 0]];
+                        }
+                    }
+                }
             }
         }
     }
