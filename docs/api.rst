@@ -809,8 +809,12 @@ Functions
 
 **Sky Directions and Attitudes**
 
-These helpers take and return angles in degrees, accept scalars or arrays and
-follow numpy broadcasting. Vectors and matrices are in the ICRS/GCRS axes.
+These Rust helpers take and return angles in degrees, accept scalars or arrays
+and follow NumPy broadcasting. Vectors and matrices are in the ICRS/GCRS axes.
+The CPU path uses double precision. With ``RUST_EPHEM_GPU=1``, batches of
+131,072 or more broadcast results use single-precision CubeCL kernels with
+double-precision CPU checks near singularities. The output dtype remains
+``float64``. Leave GPU execution disabled when full precision is required.
 
 * ``radec_to_unit_vector(ra_deg, dec_deg)`` — Unit vectors of shape ``(..., 3)`` toward the given coordinates.
 * ``unit_vector_to_radec(vectors)`` — ``(ra_deg, dec_deg)`` of vectors of shape ``(..., 3)``, which need not be normalised. RA is in [0, 360) and is 0 at a pole.

@@ -7,7 +7,7 @@ use cubecl::wgpu::{try_init_setup, AutoGraphicsApi, WgpuDevice, WgpuDeviceKind, 
 use once_cell::sync::OnceCell;
 
 /// Keep each initialized device when a caller switches runtimes between batches.
-pub(super) fn client() -> Result<Client, String> {
+pub(crate) fn client() -> Result<Client, String> {
     use std::env::{var, VarError};
 
     let backend = match var("RUST_EPHEM_CUBECL_BACKEND") {
@@ -459,11 +459,11 @@ pub(super) enum Kernel {
     Catalogue { nearest: bool },
 }
 
-pub(super) fn storage(client: &Client, data: &[f32]) -> Handle {
+pub(crate) fn storage(client: &Client, data: &[f32]) -> Handle {
     client.create_from_slice(f32::as_bytes(data))
 }
 
-fn workgroup_width(client: &Client) -> u32 {
+pub(crate) fn workgroup_width(client: &Client) -> u32 {
     let hardware = &client.properties().hardware;
     64.min(hardware.max_units_per_cube)
         .min(hardware.max_cube_dim.0)
@@ -546,7 +546,7 @@ pub(super) fn launch(
 }
 
 /// Wait for a launched kernel and copy its output to the host.
-pub(super) fn read(
+pub(crate) fn read(
     client: &Client,
     output: Handle,
 ) -> Result<impl std::ops::Deref<Target = [u8]> + Send, String> {

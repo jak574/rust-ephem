@@ -35,7 +35,7 @@ from typing_extensions import Self
 import rust_ephem
 
 from ._rust_ephem import ConstraintResult as _RustConstraintResult
-from ._rust_ephem import ElementwiseResult, GridResult, RouteResult
+from ._rust_ephem import ElementwiseResult, GridResult, RouteResult, _mounting_angles
 from .ephemeris import Ephemeris
 
 if TYPE_CHECKING:
@@ -2222,26 +2222,13 @@ class BoresightOffsetConstraint(RustConstraintMixin):
         Raises:
             ValueError: If ``matrix`` is not a 3x3 rotation matrix
         """
-        m = np.asarray(matrix, dtype=np.float64)
-        if (
-            m.shape != (3, 3)
-            or not np.allclose(m @ m.T, np.eye(3), atol=1e-9)
-            or np.linalg.det(m) < 0
-        ):
-            raise ValueError("matrix must be a 3x3 rotation matrix")
-        # matrix = Rz(yaw) @ Ry(pitch) @ Rx(twist), with no mounting roll.
-        tilt = np.hypot(m[0, 0], m[1, 0])
-        if tilt < 1e-12:
-            # Boresight along body +/-Z: yaw and twist turn about the same axis.
-            yaw, twist = 0.0, np.arctan2(-m[1, 2], m[1, 1])
-        else:
-            yaw, twist = np.arctan2(m[1, 0], m[0, 0]), np.arctan2(m[2, 1], m[2, 2])
+        pitch, yaw, twist = _mounting_angles(matrix)
         return cls(
             constraint=constraint,
             roll_reference=roll_reference,
-            pitch_deg=float(np.degrees(np.arctan2(-m[2, 0], tilt))),
-            yaw_deg=float(np.degrees(yaw)),
-            twist_deg=float(np.degrees(twist)),
+            pitch_deg=pitch,
+            yaw_deg=yaw,
+            twist_deg=twist,
         )
 
 

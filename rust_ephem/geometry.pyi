@@ -3,27 +3,11 @@ from typing import TypeAlias
 import numpy as np
 import numpy.typing as npt
 
-FloatArray: TypeAlias = npt.NDArray[np.float64]
+from ._rust_ephem import angular_separation as angular_separation
+from ._rust_ephem import attitude_from_matrix as attitude_from_matrix
+from ._rust_ephem import attitude_matrix as attitude_matrix
+from ._rust_ephem import position_angle as position_angle
+from ._rust_ephem import radec_to_unit_vector as radec_to_unit_vector
+from ._rust_ephem import unit_vector_to_radec as unit_vector_to_radec
 
-def radec_to_unit_vector(
-    ra_deg: npt.ArrayLike, dec_deg: npt.ArrayLike
-) -> FloatArray: ...
-def unit_vector_to_radec(vectors: npt.ArrayLike) -> tuple[FloatArray, FloatArray]: ...
-def angular_separation(
-    ra1_deg: npt.ArrayLike,
-    dec1_deg: npt.ArrayLike,
-    ra2_deg: npt.ArrayLike,
-    dec2_deg: npt.ArrayLike,
-) -> FloatArray: ...
-def position_angle(
-    ra1_deg: npt.ArrayLike,
-    dec1_deg: npt.ArrayLike,
-    ra2_deg: npt.ArrayLike,
-    dec2_deg: npt.ArrayLike,
-) -> FloatArray: ...
-def attitude_matrix(
-    ra_deg: npt.ArrayLike, dec_deg: npt.ArrayLike, roll_deg: npt.ArrayLike
-) -> FloatArray: ...
-def attitude_from_matrix(
-    matrix: npt.ArrayLike,
-) -> tuple[FloatArray, FloatArray, FloatArray]: ...
+FloatArray: TypeAlias = npt.NDArray[np.float64]

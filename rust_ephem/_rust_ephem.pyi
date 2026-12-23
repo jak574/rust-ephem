@@ -20,6 +20,32 @@ from .constraints import DEFAULT_N_POINTS, DEFAULT_N_ROLL_SAMPLES
 from .ephemeris import Ephemeris
 from .tle import TLERecord
 
+_FloatArray: TypeAlias = npt.NDArray[np.float64]
+
+def radec_to_unit_vector(
+    ra_deg: npt.ArrayLike, dec_deg: npt.ArrayLike
+) -> _FloatArray: ...
+def unit_vector_to_radec(vectors: npt.ArrayLike) -> tuple[_FloatArray, _FloatArray]: ...
+def angular_separation(
+    ra1_deg: npt.ArrayLike,
+    dec1_deg: npt.ArrayLike,
+    ra2_deg: npt.ArrayLike,
+    dec2_deg: npt.ArrayLike,
+) -> _FloatArray: ...
+def position_angle(
+    ra1_deg: npt.ArrayLike,
+    dec1_deg: npt.ArrayLike,
+    ra2_deg: npt.ArrayLike,
+    dec2_deg: npt.ArrayLike,
+) -> _FloatArray: ...
+def attitude_matrix(
+    ra_deg: npt.ArrayLike, dec_deg: npt.ArrayLike, roll_deg: npt.ArrayLike
+) -> _FloatArray: ...
+def attitude_from_matrix(
+    matrix: npt.ArrayLike,
+) -> tuple[_FloatArray, _FloatArray, _FloatArray]: ...
+def _mounting_angles(matrix: npt.ArrayLike) -> tuple[float, float, float]: ...
+
 class EopProviderUnavailable(TypedDict):
     available: Literal[False]
 

@@ -81,7 +81,7 @@ limit. Other Python libraries and background I/O threads have their own settings
 
 ## Optional GPU compute
 
-The Rust extension uses CubeCL for large constraint batches. Supported masks
+The Rust extension uses CubeCL for large geometry and constraint batches. Supported masks
 include Sun, Moon, Moon limb, Earth limb, lunar phase with distance limits,
 orbit RAM and pole, airmass, altitude/azimuth, fixed solar roll, and circular
 or polygonal body fields of view. Circular bright-star fields also support GPU
@@ -124,6 +124,14 @@ unavailable.
 With `RUST_EPHEM_GPU` unset or set to `0`, rust-ephem runs its native Rust CPU
 implementation. To run CubeCL kernels on the CPU, build with `cubecl-cpu` and
 set both `RUST_EPHEM_GPU=1` and `RUST_EPHEM_CUBECL_BACKEND=cpu`.
+
+The six sky direction and attitude helpers run in Rust. With
+`RUST_EPHEM_GPU=1`, they use CubeCL from 131,072 broadcast results per call.
+The kernels compute in single precision and return NumPy float64 arrays.
+Rust recomputes sensitive cases such as poles and very small separations in
+double precision. Leave GPU execution disabled for full double precision.
+The single mounting matrix in `BoresightOffsetConstraint.from_matrix` always
+uses the Rust CPU implementation.
 
 With GPU execution enabled, the usual
 `in_constraint_batch` API dispatches airmass, altitude/azimuth, fixed solar
