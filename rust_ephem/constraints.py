@@ -2198,6 +2198,52 @@ class BoresightOffsetConstraint(RustConstraintMixin):
         description="Additional roll about the offset line of sight in degrees, positive from +Y toward +Z",
     )
 
+    @classmethod
+    def from_matrix(
+        cls,
+        constraint: ConstraintConfig,
+        matrix: npt.ArrayLike,
+        *,
+        roll_reference: RollReference = RollReference.NORTH,
+    ) -> Self:
+        """Wrap a constraint for an instrument mounted at a rotation matrix.
+
+        Args:
+            constraint: Constraint evaluated at the instrument attitude
+            matrix: 3x3 rotation whose columns are the instrument +X (its
+                boresight), +Y and +Z axes in the spacecraft body frame
+            roll_reference: Roll-zero reference axis ("sun" or "north")
+
+        Returns:
+            The offset whose wrapped constraint is evaluated at the attitude
+            ``attitude_matrix(ra, dec, roll) @ matrix`` for a spacecraft
+            attitude ``(ra, dec, roll)``
+
+        Raises:
+            ValueError: If ``matrix`` is not a 3x3 rotation matrix
+        """
+        m = np.asarray(matrix, dtype=np.float64)
+        if (
+            m.shape != (3, 3)
+            or not np.allclose(m @ m.T, np.eye(3), atol=1e-9)
+            or np.linalg.det(m) < 0
+        ):
+            raise ValueError("matrix must be a 3x3 rotation matrix")
+        # matrix = Rz(yaw) @ Ry(pitch) @ Rx(twist), with no mounting roll.
+        tilt = np.hypot(m[0, 0], m[1, 0])
+        if tilt < 1e-12:
+            # Boresight along body +/-Z: yaw and twist turn about the same axis.
+            yaw, twist = 0.0, np.arctan2(-m[1, 2], m[1, 1])
+        else:
+            yaw, twist = np.arctan2(m[1, 0], m[0, 0]), np.arctan2(m[2, 1], m[2, 2])
+        return cls(
+            constraint=constraint,
+            roll_reference=roll_reference,
+            pitch_deg=float(np.degrees(np.arctan2(-m[2, 0], tilt))),
+            yaw_deg=float(np.degrees(yaw)),
+            twist_deg=float(np.degrees(twist)),
+        )
+
 
 class DaytimeConstraint(RustConstraintMixin):
     """Daytime visibility constraint

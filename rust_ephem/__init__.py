@@ -75,6 +75,14 @@ from .constraints import (
     XorConstraint,
 )
 from .ephemeris import Ephemeris, EphemerisType
+from .geometry import (
+    angular_separation,
+    attitude_from_matrix,
+    attitude_matrix,
+    position_angle,
+    radec_to_unit_vector,
+    unit_vector_to_radec,
+)
 from .orbital_elements import (
     WGS72_EARTH_MU_KM3_S2,
     OsculatingElements,
@@ -145,6 +153,9 @@ __all__ = [
     "TransparencyLevel",
     "VisibilityWindow",
     "XorConstraint",
+    "angular_separation",
+    "attitude_from_matrix",
+    "attitude_matrix",
     "constraint_to_toml_document",
     "constraint_to_toml_string",
     "download_planetary_ephemeris",
@@ -165,6 +176,9 @@ __all__ = [
     "load_constraint_toml",
     "osculating_elements_from_state",
     "parse_constraint_toml",
+    "position_angle",
+    "radec_to_unit_vector",
     "true_anomaly_from_mean_anomaly",
+    "unit_vector_to_radec",
     "write_constraint_toml",
 ]

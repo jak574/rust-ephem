@@ -807,6 +807,43 @@ Functions
   longitude of periapsis; circular equatorial states report both undefined
   orientation angles as zero and true anomaly as true longitude.
 
+**Sky Directions and Attitudes**
+
+These helpers take and return angles in degrees, accept scalars or arrays and
+follow numpy broadcasting. Vectors and matrices are in the ICRS/GCRS axes.
+
+* ``radec_to_unit_vector(ra_deg, dec_deg)`` — Unit vectors of shape ``(..., 3)`` toward the given coordinates.
+* ``unit_vector_to_radec(vectors)`` — ``(ra_deg, dec_deg)`` of vectors of shape ``(..., 3)``, which need not be normalised. RA is in [0, 360) and is 0 at a pole.
+* ``angular_separation(ra1_deg, dec1_deg, ra2_deg, dec2_deg)`` — Angle between two directions in [0, 180], accurate for very small and near-180° separations.
+* ``position_angle(ra1_deg, dec1_deg, ra2_deg, dec2_deg)`` — Position angle in [0, 360) of point 2 as seen from point 1, measured east of north.
+* ``attitude_matrix(ra_deg, dec_deg, roll_deg)`` — Rotation matrices of shape ``(..., 3, 3)`` whose columns are the body +X, +Y and +Z axes, so ``matrix @ v`` takes a body-frame vector to the sky.
+* ``attitude_from_matrix(matrix)`` — ``(ra_deg, dec_deg, roll_deg)`` of such matrices, the inverse of ``attitude_matrix``. RA and roll are in [0, 360). At a pole RA is 0 and the roll is measured from the east and north of RA 0.
+
+An attitude ``(ra_deg, dec_deg, roll_deg)`` uses the same convention as
+``target_roll`` on the constraints (see :ref:`spacecraft-roll`): body +X is the
+boresight, at zero roll body +Y points to local east and body +Z to local
+north, and roll is right-handed about +X, so a positive roll turns +Y from east
+toward north and +Z from north toward west. A polygon field of view has +u
+along body +Y and +v along body +Z.
+
+.. code-block:: python
+
+    import numpy as np
+    import rust_ephem as re
+
+    # Sky position seen 2° along +u and 1° along +v of a polygon field
+    body = [1.0, np.tan(np.radians(2.0)), np.tan(np.radians(1.0))]
+    ra, dec = re.unit_vector_to_radec(re.attitude_matrix(120.0, -30.0, 45.0) @ body)
+
+    # Attitude of an instrument mounted at ``mounting`` on that spacecraft
+    mounting = np.eye(3)  # columns: instrument +X, +Y, +Z in the body frame
+    ra_i, dec_i, roll_i = re.attitude_from_matrix(
+        re.attitude_matrix(120.0, -30.0, 45.0) @ mounting
+    )
+
+``BoresightOffsetConstraint.from_matrix(constraint, mounting)`` builds the
+offset that evaluates ``constraint`` at that instrument attitude.
+
 **TLE Fetching**
 
 * ``fetch_tle(*, tle=None, norad_id=None, norad_name=None, epoch=None, spacetrack_username=None, spacetrack_password=None, epoch_tolerance_days=None, enforce_source=None)`` — Fetch a TLE from various sources.
