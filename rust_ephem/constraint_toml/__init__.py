@@ -29,6 +29,14 @@ is ``"preferred"``. An expression string has nowhere to hold the status of a
 combinator nested deeper in the tree, so writing such a tree raises
 ``ValueError`` rather than dropping the preference; use JSON for it.
 
+A constraint that was given a ``name`` is written as ``[definitions.<name>]``
+with its ``name`` key, and the expression refers to it by that name. When a
+file is read, a ``name`` key is kept; without one the table's own name becomes
+the constraint's name, unless it is the name written for an unnamed constraint
+(the type, or the type and a number), the table is a ``boresight_offset``, or
+the definition is used more than once. A ``NotConstraint`` is an operator in
+the expression, so writing one that carries a name raises ``ValueError``.
+
 This package is organized as:
 
 - :mod:`._fields` -- Pydantic field metadata -> TOML comment rendering.

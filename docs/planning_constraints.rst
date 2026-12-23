@@ -284,6 +284,20 @@ constraint type is nested and repeated (see ``result.cause_value_keys`` in
 between the two, and the full semantics including how ``NotConstraint`` tags
 its wrapped leaf's cause with a ``not.`` prefix).
 
+Give a constraint a ``name`` to have it reported under that name instead of
+the tag derived from its type, which is how to tell apart two limits of the same
+type (see :ref:`Naming Constraints <naming-constraints>` for the rules):
+
+.. code-block:: python
+
+    combined = (
+        SunConstraint(min_angle=45.0, name="sun_keepout")
+        & SunConstraint(min_angle=0.0, max_angle=135.0, name="anti_sun")
+    )
+    for window in combined.evaluate(ephem, target_ra, target_dec).visibility:
+        print(window.start_cause, "->", window.end_cause)
+        # e.g. ['sun_keepout'] -> ['anti_sun']
+
 Available Constraint Types
 --------------------------
 

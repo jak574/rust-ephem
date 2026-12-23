@@ -1056,13 +1056,15 @@ impl PyConstraint {
             time_indices.as_deref(),
             target_roll,
         )?;
-        let values = Self::extract_target_row(&values_map, 0);
+        let mut values = Self::extract_target_row(&values_map, 0);
 
         // Per-leaf violation masks used to attribute
         // VisibilityWindow.start_cause/end_cause, from the same sweep that produced
         // `violation_array` above.
-        let component_violated = Self::extract_target_row(&swept.named, 0);
-        let cause_value_keys = Self::cause_value_keys_for(evaluator, ephemeris)?;
+        let mut component_violated = Self::extract_target_row(&swept.named, 0);
+        let mut cause_value_keys = Self::cause_value_keys_for(evaluator, ephemeris)?;
+        self.cause_names()?
+            .apply(&mut component_violated, &mut values, &mut cause_value_keys)?;
 
         Ok(ConstraintResult::new(
             violations,
@@ -1162,7 +1164,7 @@ impl PyConstraint {
         target_roll: Option<f64>,
         apparent: bool,
     ) -> PyResult<GridEvaluation> {
-        if apparent {
+        let mut grid = if apparent {
             self.grid_apparent(
                 ephemeris,
                 target_ras,
@@ -1170,7 +1172,7 @@ impl PyConstraint {
                 time_indices,
                 n_roll_samples,
                 target_roll,
-            )
+            )?
         } else {
             Self::grid_geometric(
                 &*self.evaluator,
@@ -1180,8 +1182,14 @@ impl PyConstraint {
                 time_indices,
                 n_roll_samples,
                 target_roll,
-            )
-        }
+            )?
+        };
+        self.cause_names()?.apply(
+            &mut grid.named,
+            &mut grid.values,
+            std::sync::Arc::make_mut(&mut grid.cause_value_keys),
+        )?;
+        Ok(grid)
     }
 }
 

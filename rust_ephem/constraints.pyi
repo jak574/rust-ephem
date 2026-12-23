@@ -85,6 +85,7 @@ class RustConstraintMixin(BaseModel):
     """Base class for Rust constraint configurations"""
 
     status: ConstraintStatus = "required"
+    name: str | None = None
     @property
     def is_required(self) -> bool: ...
     @property

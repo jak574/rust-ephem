@@ -326,6 +326,17 @@ class RustConstraintMixin(BaseModel):
     the children's pass/fail results exactly as it would without statuses. To
     have a required term and a preferred term interpreted separately, keep them
     as separate constraints rather than children of one combinator.
+
+    A constraint can be given a ``name``. Results then report it under that
+    name instead of the tag derived from its type (``sun``, ``sun_2``, ...):
+    in ``start_cause``/``end_cause``, ``component_violated``,
+    ``component_order``, ``first_violated`` and ``cause_value_keys``, and its
+    values are keyed ``<name>.<value>`` in ``constraint_values``. Unnamed
+    constraints keep the tags they would have if nothing were named. A name on
+    a ``NotConstraint`` or ``BoresightOffsetConstraint`` stands for the one
+    constraint it wraps, which must not be named itself; a combinator cannot
+    be named. Names must be distinct and must not equal the tag of an unnamed
+    constraint in the same tree, or evaluation raises ``ValueError``.
     """
 
     status: ConstraintStatus = Field(
@@ -333,6 +344,25 @@ class RustConstraintMixin(BaseModel):
         description="How to treat a violation: 'required' makes the observation "
         "ineligible, 'preferred' leaves it eligible with the preference unmet",
     )
+    name: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
+        # An unnamed constraint serializes as it did before names existed.
+        exclude_if=lambda name: name is None,
+        description="Name reported for this constraint in results, in place of "
+        "the tag derived from its type: letters, digits and underscores, not "
+        "starting with a digit",
+    )
+
+    @model_validator(mode="after")
+    def _reject_combinator_name(self) -> Self:
+        kind = getattr(self, "type", None)
+        if self.name is not None and kind in {"and", "or", "xor", "at_least"}:
+            raise ValueError(
+                f"Cannot name the {kind!r} combinator {self.name!r}: a combinator "
+                "is never reported as a cause. Name the constraints it combines"
+            )
+        return self
 
     @property
     def is_required(self) -> bool:

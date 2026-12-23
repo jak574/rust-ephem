@@ -36,6 +36,7 @@ use super::field_of_regard::DEFAULT_N_POINTS;
 use super::field_of_regard::DEFAULT_N_ROLL_SAMPLES;
 use super::json_parser::parse_constraint_json;
 use super::json_to_py::json_to_pyobject;
+use super::names::{has_names, CauseNames};
 use super::roll_range::run_roll_sweep;
 use crate::constraints::elementwise::ElementwiseResult;
 use crate::constraints::grid::{GridEvaluation, GridResult};
@@ -53,6 +54,23 @@ pub struct PyConstraint {
 }
 
 impl PyConstraint {
+    /// The names given to this constraint's causes; none for an unnamed tree.
+    fn cause_names(&self) -> PyResult<CauseNames> {
+        let config = if has_names(&self.config_json) {
+            serde_json::from_str(&self.config_json).map_err(|e| {
+                pyo3::exceptions::PyValueError::new_err(format!("Invalid JSON: {e}"))
+            })?
+        } else {
+            serde_json::Value::Null
+        };
+        CauseNames::new(&config, &self.evaluator.cause_tags())
+    }
+
+    /// The cause tags in the order the rules were written, names in place.
+    fn cause_tags(&self) -> PyResult<Vec<String>> {
+        Ok(self.cause_names()?.tags(self.evaluator.cause_tags()))
+    }
+
     /// The configuration as it is serialized: without attached samples.
     fn serialized_config(&self) -> PyResult<serde_json::Value> {
         let mut value: serde_json::Value = serde_json::from_str(&self.config_json)
@@ -1630,13 +1648,14 @@ impl PyConstraint {
         let bound = ephemeris.bind(py);
         self.with_evaluation_ephemeris(bound, times, indices, |ephem_ref, time_indices| {
             if apparent {
-                let grid = self.grid_apparent(
+                let grid = self.grid(
                     ephem_ref,
                     &[target_ra],
                     &[target_dec],
                     time_indices.as_deref(),
                     n_roll_samples,
                     target_roll,
+                    true,
                 )?;
                 return Ok(grid.target(0));
             }
@@ -1855,7 +1874,7 @@ impl PyConstraint {
             grid,
             target_ras,
             target_decs,
-            self.evaluator.cause_tags(),
+            self.cause_tags()?,
         ))
     }
 
@@ -2533,7 +2552,7 @@ impl PyConstraint {
         }
         let timestamps =
             track_times.unwrap_or_else(|| indices.iter().map(|&i| all_times[i]).collect());
-        let evaluation = self.with_ephemeris(bound, |ephem| {
+        let mut evaluation = self.with_ephemeris(bound, |ephem| {
             if !apparent {
                 return self
                     .evaluator
@@ -2562,6 +2581,11 @@ impl PyConstraint {
             self.evaluator
                 .evaluate_diagonal(&view, &proper_ras, &proper_decs, Some(&local))
         })?;
+        self.cause_names()?.apply(
+            &mut evaluation.named,
+            &mut evaluation.values,
+            &mut evaluation.cause_value_keys,
+        )?;
         let violations = track_violations(
             &timestamps,
             |i| {
@@ -2678,7 +2702,7 @@ impl PyConstraint {
     ) -> PyResult<ElementwiseResult> {
         let target_ras = extract_f64s(target_ras, "target_ras")?;
         let target_decs = extract_f64s(target_decs, "target_decs")?;
-        let (element_times, evaluation) = self.elementwise(
+        let (element_times, mut evaluation) = self.elementwise(
             py,
             &ephemeris,
             &target_ras,
@@ -2690,13 +2714,18 @@ impl PyConstraint {
             true,
             apparent,
         )?;
+        self.cause_names()?.apply(
+            &mut evaluation.named,
+            &mut evaluation.values,
+            &mut evaluation.cause_value_keys,
+        )?;
         Ok(ElementwiseResult::new(
             self.evaluator.name(),
             element_times,
             target_ras,
             target_decs,
             evaluation,
-            self.evaluator.cause_tags(),
+            self.cause_tags()?,
         ))
     }
 

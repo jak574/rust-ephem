@@ -9,6 +9,7 @@ malicious expression string can only ever raise :class:`ValueError`.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -189,11 +190,38 @@ def _resolve_ast(
 _COMBINATOR_TYPES = frozenset({"and", "or", "xor", "not", "at_least"})
 
 
+def _named_definitions(parsed: Any) -> dict[str, Any]:
+    """The definitions, each named after its table.
+
+    A table that gives a ``name`` key keeps it. Otherwise the table's own name
+    is the constraint's name, unless it is the name the writer generates for
+    an unnamed constraint (the type, or the type and a number), the table is a
+    ``boresight_offset``, or the definition is used more than once: such a
+    constraint stays unnamed, as every constraint was before names existed.
+    """
+    definitions = parsed.get("definitions", {})
+    expressions = [
+        table.get("constraint_expression", "")
+        for table in (parsed, *definitions.values())
+    ]
+    expressions.append(parsed.get("expression", ""))
+    uses = Counter(name for text in expressions for name in _IDENT_RE.findall(text))
+    named = {}
+    for key, table in definitions.items():
+        entry = dict(table)
+        kind = str(entry.get("type"))
+        generated = re.fullmatch(rf"{re.escape(kind)}(_\d+)?", key)
+        if not generated and kind != "boresight_offset" and uses[key] == 1:
+            entry.setdefault("name", key)
+        named[key] = entry
+    return named
+
+
 def parse_constraint_toml(text: str) -> ConstraintConfig:
     """Parse a TOML string (as produced by :func:`constraint_to_toml_string`) back
     into the matching :data:`~rust_ephem.constraints.ConstraintConfig` model."""
     parsed = tomlkit.parse(text)
-    definitions = parsed.get("definitions", {})
+    definitions = _named_definitions(parsed)
 
     if "expression" in parsed:
         ast = _ExpressionParser(parsed["expression"]).parse()

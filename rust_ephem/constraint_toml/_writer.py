@@ -61,17 +61,18 @@ class _Compiler:
     """Flattens a constraint tree into named, unnested leaf definitions plus a
     boolean expression string that references them by name."""
 
-    def __init__(self) -> None:
+    def __init__(self, names: set[str]) -> None:
         # name -> (model, constraint_expression or None)
         self.definitions: dict[str, tuple[RustConstraintMixin, str | None]] = {}
+        # Names given in the tree, which a generated name must not take.
+        self._names = names
 
     def _unique_name(self, base: str) -> str:
-        if base not in self.definitions:
-            return base
-        index = 2
-        while f"{base}_{index}" in self.definitions:
+        name, index = base, 2
+        while name in self.definitions or name in self._names:
+            name = f"{base}_{index}"
             index += 1
-        return f"{base}_{index}"
+        return name
 
     def compile(
         self, node: RustConstraintMixin, *, root: bool = False
@@ -112,6 +113,13 @@ class _Compiler:
             return f" {symbol} ".join(parts), level
 
         if isinstance(node, NotConstraint):
+            # A negation is an operator in the expression, not a definition.
+            if node.name is not None:
+                raise ValueError(
+                    f"TOML cannot represent the name {node.name!r} on a 'not' "
+                    "constraint. Name the constraint it negates, or use JSON "
+                    "for this constraint."
+                )
             text, prec = self.compile(node.constraint)
             text = f"({text})" if prec < _PRECEDENCE_NOT else text
             return f"~{text}", _PRECEDENCE_NOT
@@ -127,9 +135,20 @@ class _Compiler:
         constraint_expression = None
         if isinstance(node, BoresightOffsetConstraint):
             constraint_expression, _ = self.compile(node.constraint)
-        name = self._unique_name(node.type)  # type: ignore[attr-defined]
+        # A named constraint's table takes its name, unless the name is
+        # taken or is the at_least keyword; the table's name key still holds it.
+        name = node.name
+        if name is None or name in self.definitions or name == "at_least":
+            name = self._unique_name(node.type)  # type: ignore[attr-defined]
         self.definitions[name] = (node, constraint_expression)
         return name, _PRECEDENCE_ATOM
+
+
+def _given_names(node: RustConstraintMixin) -> set[str]:
+    """Every name given in the tree."""
+    children = getattr(node, "constraints", None) or [getattr(node, "constraint", None)]
+    names = set() if node.name is None else {node.name}
+    return names.union(*(_given_names(c) for c in children if c is not None))
 
 
 def _is_combinator(node: RustConstraintMixin) -> bool:
@@ -169,7 +188,7 @@ def constraint_to_toml_document(
     doc = tomlkit.document()
 
     if _is_combinator(constraint):
-        compiler = _Compiler()
+        compiler = _Compiler(_given_names(constraint))
         expression, _ = compiler.compile(constraint, root=True)
         _add_comment_lines(doc, _EXPRESSION_LEGEND)
         doc.add("expression", expression)
@@ -182,7 +201,7 @@ def constraint_to_toml_document(
         return doc
 
     if isinstance(constraint, BoresightOffsetConstraint):
-        compiler = _Compiler()
+        compiler = _Compiler(_given_names(constraint))
         constraint_expression, _ = compiler.compile(constraint.constraint)
         _write_leaf_fields(constraint, doc)
         _write_constraint_expression(doc, constraint_expression, "below")
