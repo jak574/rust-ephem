@@ -428,6 +428,11 @@ class SiteConditionsConstraint(RustConstraintMixin):
     @property
     def samples(self) -> tuple[SiteCondition, ...]: ...
 
+class SampledConstraint(RustConstraintMixin):
+    type: Literal["sampled"] = "sampled"
+    times: list[datetime]
+    violated: list[bool]
+
 class AltAzConstraint(RustConstraintMixin):
     type: Literal["alt_az"] = "alt_az"
     min_altitude: float | None = None
@@ -573,6 +578,7 @@ ConstraintConfig: TypeAlias = (
     | SolarRollConstraint
     | StrayLightConstraint
     | SAAConstraint
+    | SampledConstraint
     | SiteConditionsConstraint
     | AltAzConstraint
     | OrbitRamConstraint

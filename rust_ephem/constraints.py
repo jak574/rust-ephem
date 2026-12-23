@@ -2706,6 +2706,63 @@ class SiteConditionsConstraint(RustConstraintMixin):
         return self
 
 
+class SampledConstraint(RustConstraintMixin):
+    """Sampled constraint: violation flags supplied by the caller
+
+    Holds a condition the library does not calculate (an instrument limit, an
+    external schedule, the availability of something) as flags at given
+    times, so that it takes part in a combination, its visibility windows and
+    their causes like any other constraint:
+
+    .. code-block:: python
+
+        blocked = SampledConstraint(times=[t0, t1, t2], violated=[False, True, False])
+        (sun | moon | blocked).evaluate(ephemeris, ra, dec)
+
+    **Between samples.** The flags are a step function of time: each sample
+    holds from its own time until the next one, so the constraint is violated
+    at a time ``t`` when the latest sample at or before ``t`` is. Evaluated
+    times need not coincide with the sample times.
+
+    **Outside the samples.** A time before the first sample or after the last
+    has no flag, and evaluating one raises ``ValueError`` naming it. The last
+    sample holds at its own time only, so end the samples at or after the
+    last evaluated time.
+
+    The constraint depends only on time: it is the same for every target and
+    at every spacecraft roll, and a boresight offset does not change it. It
+    reports no ``constraint_values``.
+
+    Attributes:
+        type: Always "sampled"
+        times: Sample times, strictly increasing. Must be timezone-aware.
+        violated: Whether the constraint is violated from each sample time on,
+            one per time
+    """
+
+    type: Literal["sampled"] = "sampled"
+    times: list[AwareDatetime] = Field(
+        ...,
+        min_length=1,
+        description="Sample times, timezone-aware and strictly increasing",
+    )
+    violated: list[bool] = Field(
+        ...,
+        description="Whether the constraint is violated from each sample time "
+        "until the next, one per time",
+    )
+
+    @model_validator(mode="after")
+    def validate_samples(self) -> SampledConstraint:
+        if len(self.times) != len(self.violated):
+            raise ValueError("times and violated must have the same length")
+        # Compared as instants, as the evaluator does.
+        instants = [time.astimezone(timezone.utc) for time in self.times]
+        if any(instants[i] <= instants[i - 1] for i in range(1, len(instants))):
+            raise ValueError("times must be strictly increasing")
+        return self
+
+
 class AltAzConstraint(RustConstraintMixin):
     """Altitude/Azimuth constraint
 
@@ -3668,6 +3725,7 @@ ConstraintConfig = (
     | SkyBackgroundConstraint
     | OrbitPoleConstraint
     | SAAConstraint
+    | SampledConstraint
     | SiteConditionsConstraint
     | AltAzConstraint
     | BrightStarConstraint

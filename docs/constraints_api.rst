@@ -664,6 +664,10 @@ Logical Combinators
 
       {"type": "saa", "polygon": [[-90.0, -50.0], [-40.0, -50.0], [-40.0, 0.0], [-90.0, 0.0]]}
 
+   .. code-block:: json
+
+      {"type": "sampled", "times": ["2024-01-01T00:00:00Z", "2024-01-01T06:00:00Z"], "violated": [false, true]}
+
    Logical combinators:
 
    .. code-block:: json
@@ -1033,6 +1037,7 @@ Import all constraint models:
        MoonAltitudeConstraint,
        MoonPhaseConstraint,
        SAAConstraint,
+       SampledConstraint,
        SiteConditionsConstraint,
        SiteCondition,
        OrbitRamConstraint,
@@ -1836,6 +1841,71 @@ conditions. ``to_json`` and ``to_dict`` leave them out, and JSON that carries
    #  "min_transparency": null, "max_pwv_mm": 2.0, "site": "cerro-example",
    #  "without_samples": "raise"}
    json_str = limits.model_dump_json()
+
+SampledConstraint
+^^^^^^^^^^^^^^^^^
+
+Constraint whose violation flags the caller supplies at given times. It holds a
+condition the library does not calculate (an instrument limit, an external
+schedule, the availability of something), so that the condition takes part in a
+combination, in its visibility windows and in their causes like any other
+constraint, instead of being combined with the result by hand.
+
+.. py:class:: SampledConstraint(times, violated)
+
+   :param list times: Sample times, timezone-aware and strictly increasing (at least one)
+   :param list violated: Whether the constraint is violated from each sample time until the next, one per time
+
+   **Attributes:**
+
+   - ``type``: Always ``"sampled"`` (Literal)
+   - ``times``: Sample times
+   - ``violated``: One flag per time
+
+   **Example:**
+
+   .. code-block:: python
+
+      from datetime import datetime, timezone
+
+      from rust_ephem.constraints import MoonConstraint, SampledConstraint, SunConstraint
+
+      # Unavailable from 06:00 to 09:00
+      unavailable = SampledConstraint(
+          times=[
+              datetime(2024, 1, 1, 0, tzinfo=timezone.utc),
+              datetime(2024, 1, 1, 6, tzinfo=timezone.utc),
+              datetime(2024, 1, 1, 9, tzinfo=timezone.utc),
+              datetime(2024, 1, 2, 0, tzinfo=timezone.utc),
+          ],
+          violated=[False, True, False, False],
+      )
+
+      constraint = SunConstraint(min_angle=45) | MoonConstraint(min_angle=10) | unavailable
+      result = constraint.evaluate(ephem, target_ra, target_dec)
+      for window in result.visibility:
+          print(window.start_time, window.end_time, window.end_cause)  # e.g. ['sampled']
+
+**Between samples.** The flags are a step function of time: each sample holds
+from its own time until the next one, so the constraint is violated at a time
+``t`` when the latest sample at or before ``t`` is. Evaluated times need not
+coincide with the sample times, and a change of flag takes effect at the first
+evaluated time at or after its sample.
+
+**Outside the samples.** A time before the first sample or after the last has
+no flag: evaluating one raises ``ValueError`` naming the times that are not
+covered, rather than extending the first or last flag. The last sample holds at
+its own time only, so end the samples at or after the last evaluated time.
+
+**Target and roll.** The constraint depends only on time. It is the same for
+every target and at every spacecraft roll, it is not changed by a
+``BoresightOffsetConstraint`` around it, and it never makes a constraint tree
+roll-dependent.
+
+**Results.** Its cause tag is ``sampled`` (``sampled_2``, ... when repeated),
+in ``start_cause``/``end_cause`` and in ``component_violated``. It reports no
+``constraint_values``. The times and flags are fields of the constraint, so
+they are kept by JSON and TOML serialization.
 
 AltAzConstraint
 ^^^^^^^^^^^^^^^
@@ -3437,6 +3507,9 @@ by :py:meth:`evaluate`, :py:meth:`evaluate_batch`, and
    * - ``SAAConstraint``
      - *(none)*
      - Pure polygon membership has no natural scalar to report
+   * - ``SampledConstraint``
+     - *(none)*
+     - The supplied flags are the whole of it
 
 **Combinators namespace child keys.** ``AndConstraint``, ``OrConstraint``,
 ``XorConstraint``, and ``AtLeastConstraint`` merge every child's

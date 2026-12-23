@@ -899,6 +899,7 @@ class Constraint:
             {"type": "sky_background", "band": "V", "min_sky_mag_arcsec2": 21.0}
             {"type": "saa", "polygon": [[-60, -20], [-30, -60], [0, -60], [0, -20]]}
             {"type": "site_conditions", "max_seeing_arcsec": 0.8}
+            {"type": "sampled", "times": ["2024-01-01T00:00:00Z"], "violated": [false]}
             {"type": "alt_az", "min_altitude": 10.0}
             {"type": "and", "constraints": [ ... ]}
             {"type": "or", "constraints": [ ... ]}

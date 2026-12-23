@@ -432,6 +432,33 @@ model, the attitude convention and the conversion factor.
     # Avoid umbra and penumbra
     eclipse_both = EclipseConstraint(umbra_only=False)
 
+**Sampled Constraint**
+
+A condition the library does not calculate (an instrument limit, an external
+schedule) joins a combination as flags at given times. Each flag holds until
+the next sample, and evaluating a time outside the samples raises
+``ValueError``.
+
+.. code-block:: python
+
+    from datetime import datetime, timezone
+
+    from rust_ephem.constraints import SampledConstraint
+
+    # Unavailable from 06:00 to 09:00
+    unavailable = SampledConstraint(
+        times=[
+            datetime(2024, 1, 1, 0, tzinfo=timezone.utc),
+            datetime(2024, 1, 1, 6, tzinfo=timezone.utc),
+            datetime(2024, 1, 1, 9, tzinfo=timezone.utc),
+            datetime(2024, 1, 2, 0, tzinfo=timezone.utc),
+        ],
+        violated=[False, True, False, False],
+    )
+
+    # Windows it opens or closes carry the cause "sampled"
+    constraint = SunConstraint(min_angle=45) | MoonConstraint(min_angle=10) | unavailable
+
 **Logical Combinations**
 
 .. code-block:: python

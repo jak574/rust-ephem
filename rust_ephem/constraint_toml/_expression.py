@@ -192,7 +192,8 @@ _COMBINATOR_TYPES = frozenset({"and", "or", "xor", "not", "at_least"})
 def parse_constraint_toml(text: str) -> ConstraintConfig:
     """Parse a TOML string (as produced by :func:`constraint_to_toml_string`) back
     into the matching :data:`~rust_ephem.constraints.ConstraintConfig` model."""
-    parsed = tomlkit.parse(text)
+    # Plain Python values: a boolean inside an array is otherwise a tomlkit item.
+    parsed = tomlkit.parse(text).unwrap()
     definitions = parsed.get("definitions", {})
 
     if "expression" in parsed:
