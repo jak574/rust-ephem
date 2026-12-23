@@ -125,9 +125,14 @@ With `RUST_EPHEM_GPU` unset or set to `0`, rust-ephem runs its native Rust CPU
 implementation. To run CubeCL kernels on the CPU, build with `cubecl-cpu` and
 set both `RUST_EPHEM_GPU=1` and `RUST_EPHEM_CUBECL_BACKEND=cpu`.
 
-The six sky direction and attitude helpers run in Rust. With
+The sky direction and attitude helpers run in Rust. With
 `RUST_EPHEM_GPU=1`, they use CubeCL from 131,072 broadcast results per call.
-The kernels compute in single precision and return NumPy float64 arrays.
+The kernels compute in single precision. The helpers default to NumPy
+`float64` inputs and outputs. Pass `dtype=np.float32` with single-precision
+arrays to avoid converting them to double precision for transfer.
+For a fixed instrument mounting, `instrument_attitude(ra, dec, roll, mounting)`
+applies the rotation and returns the three instrument angles in one pass,
+without allocating a batch of 3×3 matrices.
 Each kernel reports the row indices of sensitive cases such as poles and
 very small separations. Rust recomputes those rows in double precision.
 If more than 4,096 rows in a tile need correction, Rust recomputes the

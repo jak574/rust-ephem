@@ -2,6 +2,8 @@
 
 All angles are in degrees. Inputs may be scalars or arrays and follow numpy
 broadcasting. Vectors and matrices are expressed in the ICRS/GCRS axes.
+Batch inputs and results default to float64. Use the keyword argument
+``dtype=np.float32`` for single-precision inputs and results.
 
 An attitude is ``(ra_deg, dec_deg, roll_deg)`` in the convention used by the
 constraints: body +X is the boresight at (RA, Dec); at zero roll body +Y
@@ -19,6 +21,7 @@ from ._rust_ephem import (
     angular_separation,
     attitude_from_matrix,
     attitude_matrix,
+    instrument_attitude,
     position_angle,
     radec_to_unit_vector,
     unit_vector_to_radec,
@@ -31,6 +34,7 @@ __all__ = [
     "angular_separation",
     "attitude_from_matrix",
     "attitude_matrix",
+    "instrument_attitude",
     "position_angle",
     "radec_to_unit_vector",
     "unit_vector_to_radec",

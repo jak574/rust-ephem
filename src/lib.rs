@@ -356,6 +356,7 @@ fn _rust_ephem(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(geometry::position_angle, m)?)?;
     m.add_function(wrap_pyfunction!(geometry::attitude_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(geometry::attitude_from_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::instrument_attitude, m)?)?;
     m.add_function(wrap_pyfunction!(geometry::_mounting_angles, m)?)?;
     m.add_class::<TLEEphemeris>()?;
     m.add_class::<SPICEEphemeris>()?;

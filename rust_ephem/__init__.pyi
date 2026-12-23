@@ -226,6 +226,9 @@ from .geometry import (
     attitude_matrix as attitude_matrix,
 )
 from .geometry import (
+    instrument_attitude as instrument_attitude,
+)
+from .geometry import (
     position_angle as position_angle,
 )
 from .geometry import (
@@ -328,6 +331,7 @@ __all__ = [
     "init_eop_provider",
     "init_planetary_ephemeris",
     "init_ut1_provider",
+    "instrument_attitude",
     "is_eop_available",
     "is_planetary_ephemeris_initialized",
     "is_ut1_available",

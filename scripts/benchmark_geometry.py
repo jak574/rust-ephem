@@ -1,4 +1,4 @@
-"""Time the six public geometry calls against the original NumPy implementation.
+"""Time the public geometry calls against the original NumPy implementation.
 
 Build a release extension, then run from the repository root, for example
 
@@ -7,6 +7,8 @@ Build a release extension, then run from the repository root, for example
 
 The native Rust CPU baseline always runs. The cpu backend runs the CubeCL
 kernels on the host and requires the cubecl-cpu feature.
+Use --dtype float32 for single-precision inputs and outputs. The NumPy
+reference always computes in double precision with the same input values.
 Each table shows median time per call. An asterisk marks the fastest result
 for each helper. Use --jsonl for individual samples and maximum errors.
 The reference file is executed as Python. Use a trusted copy. Warmed wall
@@ -19,6 +21,7 @@ import argparse
 import json
 import os
 import runpy
+from functools import partial
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
@@ -51,6 +54,13 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
         rng.uniform(0, 360, shape),
         np.degrees(np.arcsin(rng.uniform(-1, 1, shape))),
     )
+    mounting = reference["attitude_matrix"](13, -9, 31)
+
+    def composed(ra: Any, dec: Any, roll: Any, mounting: Any) -> Any:
+        return reference["attitude_from_matrix"](
+            reference["attitude_matrix"](ra, dec, roll) @ mounting
+        )
+
     cases = {
         "radec_to_unit_vector": (ra, dec),
         "unit_vector_to_radec": (reference["radec_to_unit_vector"](ra, dec),),
@@ -58,6 +68,7 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
         "position_angle": pair,
         "attitude_matrix": (ra, dec, roll),
         "attitude_from_matrix": (reference["attitude_matrix"](ra, dec, roll),),
+        "instrument_attitude": (ra, dec, roll, mounting),
     }
     loops = max(1, 1000 // n)
     # Below the dispatch threshold CubeCL requests run native Rust.
@@ -74,7 +85,10 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
         print("─" * len(header), flush=True)
 
     for name, inputs in cases.items():
-        expected = np.asarray(reference[name](*inputs))
+        if options.dtype == "float32":
+            inputs = tuple(np.asarray(x, dtype=np.float32) for x in inputs)
+        baseline = composed if name == "instrument_attitude" else reference[name]
+        expected = np.asarray(baseline(*inputs))
         medians = []
         for backend in backends:
             if backend in ("numpy", "rust"):
@@ -82,7 +96,9 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
             else:
                 os.environ["RUST_EPHEM_GPU"] = "1"
                 os.environ["RUST_EPHEM_CUBECL_BACKEND"] = backend
-            call = reference[name] if backend == "numpy" else getattr(re, name)
+            call = baseline if backend == "numpy" else getattr(re, name)
+            if options.dtype == "float32" and backend != "numpy":
+                call = partial(call, dtype=np.float32)
             actual = np.asarray(call(*inputs))
             if actual.shape != expected.shape or not np.isfinite(actual).all():
                 raise ValueError(f"Invalid result from {backend} {name}")
@@ -91,6 +107,7 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
                 "unit_vector_to_radec",
                 "attitude_from_matrix",
                 "position_angle",
+                "instrument_attitude",
             }:
                 diff = np.minimum(diff, np.abs(360 - diff))
             times = []
@@ -106,6 +123,7 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
                 json.dumps(
                     {
                         "rows": n,
+                        "dtype": options.dtype,
                         "helper": name,
                         "backend": backend,
                         "median_ms": medians[-1],
@@ -138,6 +156,7 @@ def main() -> None:
     parser.add_argument(
         "--rows", nargs="+", type=int, default=[1, 4096, 131072, 1000000]
     )
+    parser.add_argument("--dtype", choices=["float64", "float32"], default="float64")
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument(
         "--jsonl",
@@ -150,7 +169,7 @@ def main() -> None:
     reference = runpy.run_path(str(options.reference))
     if not options.jsonl:
         print(
-            f"Median time after warmup  ·  {options.repeats} runs  ·  * fastest per helper"
+            f"Median time after warmup  ·  {options.dtype}  ·  {options.repeats} runs  ·  * fastest per helper"
         )
         if options.backends and min(options.rows) < 131_072:
             print(
