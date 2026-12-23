@@ -7,6 +7,8 @@ Build a release extension, then run from the repository root, for example
 
 The native Rust CPU baseline always runs. The cpu backend runs the CubeCL
 kernels on the host and requires the cubecl-cpu feature.
+Each table shows median time per call. An asterisk marks the fastest result
+for each helper. Use --jsonl for individual samples and maximum errors.
 The reference file is executed as Python. Use a trusted copy. Warmed wall
 times include input handling, host/device transfers, and NumPy result creation.
 """
@@ -25,6 +27,16 @@ from typing import Any
 import numpy as np
 
 import rust_ephem as re
+
+LABELS = {
+    "numpy": "NumPy",
+    "rust": "Rust CPU",
+    "cpu": "CubeCL CPU",
+    "wgpu": "wgpu",
+    "metal": "Metal",
+    "cuda": "CUDA",
+    "hip": "HIP",
+}
 
 
 def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) -> None:
@@ -48,10 +60,23 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
         "attitude_from_matrix": (reference["attitude_matrix"](ra, dec, roll),),
     }
     loops = max(1, 1000 // n)
+    # Below the dispatch threshold CubeCL requests run native Rust.
+    backends = ["numpy", "rust"]
+    if n >= 131_072:
+        backends.extend(dict.fromkeys(options.backends))
+    scale, unit = (1000, "µs") if n < 1000 else (1, "ms")
+    if not options.jsonl:
+        size = "Scalar" if n == 1 else f"{n:,} rows"
+        print(f"\n{size}  ·  {unit} per call")
+        header = f"{'Helper':<20}" + "".join(f"  {LABELS[b]:>10}" for b in backends)
+        header += "  Best vs NumPy"
+        print(header)
+        print("─" * len(header), flush=True)
+
     for name, inputs in cases.items():
         expected = np.asarray(reference[name](*inputs))
-        # Below the dispatch threshold CubeCL requests run native Rust.
-        for backend in ["numpy", "rust"] + (options.backends if n >= 131_072 else []):
+        medians = []
+        for backend in backends:
             if backend in ("numpy", "rust"):
                 os.environ["RUST_EPHEM_GPU"] = "0"
             else:
@@ -74,23 +99,34 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
                 for _ in range(loops):
                     call(*inputs)
                 times.append((perf_counter_ns() - start) / loops / 1e6)
+            medians.append(median(times))
+            if not options.jsonl:
+                continue
             print(
                 json.dumps(
                     {
                         "rows": n,
                         "helper": name,
                         "backend": backend,
-                        "median_ms": median(times),
+                        "median_ms": medians[-1],
                         "max_abs_error": float(np.max(diff)),
                         "samples_ms": times,
                     }
                 ),
                 flush=True,
             )
+        if not options.jsonl:
+            best = min(medians)
+            cells = "".join(
+                f"  {ms * scale:9.3f}{'*' if ms == best else ' '}" for ms in medians
+            )
+            print(f"{name:<20}{cells}  {medians[0] / best:12.2f}×", flush=True)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("reference", type=Path)
     parser.add_argument(
         "--backends",
@@ -103,10 +139,23 @@ def main() -> None:
         "--rows", nargs="+", type=int, default=[1, 4096, 131072, 1000000]
     )
     parser.add_argument("--repeats", type=int, default=7)
+    parser.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="emit one JSON record per helper and backend",
+    )
     options = parser.parse_args()
     if options.repeats < 1 or min(options.rows) < 1:
         parser.error("rows and repeats must be positive")
     reference = runpy.run_path(str(options.reference))
+    if not options.jsonl:
+        print(
+            f"Median time after warmup  ·  {options.repeats} runs  ·  * fastest per helper"
+        )
+        if options.backends and min(options.rows) < 131_072:
+            print(
+                "CubeCL columns appear from 131,072 rows. Smaller batches use Rust CPU."
+            )
     for n in options.rows:
         benchmark(n, reference, options)
 
