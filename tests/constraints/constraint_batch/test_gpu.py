@@ -233,6 +233,16 @@ def test_catalogue_readbacks_preserve_target_order(
     np.testing.assert_array_equal(
         grid.constraint_values[key], nearest.constraint_values[key]
     )
+    # The same tile sizes with different star positions must invalidate
+    # both the cached catalogue and the target search intervals.
+    changed = re.BrightStarConstraint(stars=[(0.0, 0.0)] * len(stars), fov_radius=0.1)
+    with monkeypatch.context() as cpu:
+        cpu.setenv("RUST_EPHEM_GPU", "0")
+        updated = changed.in_constraint_batch(ground_ephemeris, ra, dec, indices=[0])
+    assert not np.array_equal(updated, expected)
+    np.testing.assert_array_equal(
+        changed.in_constraint_batch(ground_ephemeris, ra, dec, indices=[0]), updated
+    )
 
 
 @requires_gpu
@@ -335,3 +345,63 @@ def test_trigonometric_dispatch_threshold(
         RuntimeError, match="Unknown RUST_EPHEM_CUBECL_BACKEND|requires a build"
     ):
         rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=[0] * 128)
+
+
+@requires_gpu
+def test_direction_summaries_match_native(
+    ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Partial workgroup and mask word. Alternate two epochs to force more
+    # windows than the GPU record can hold for targets crossing a boundary.
+    indices = [60, 0] * 512 + [60]
+    ra = np.linspace(0, 360, 8193, endpoint=False).tolist()
+    dec = np.linspace(-75, 75, len(ra)).tolist()
+    angle = (
+        re.SunConstraint(min_angle=40)
+        .evaluate_grid(ground_ephemeris, ra[:1], dec[:1], indices=[60])
+        .constraint_values["sun_angle_deg"][0, 0]
+    )
+    sun = re.SunConstraint(min_angle=float(angle))
+    moon = re.MoonConstraint(min_angle=45, max_angle=140)
+    pole = re.OrbitPoleConstraint(min_angle=30)
+    earth = re.EarthLimbConstraint(min_angle=15, max_angle=80)
+    for rule in (sun, earth, (sun | moon) & ~(pole | earth)):
+        with monkeypatch.context() as cpu:
+            cpu.setenv("RUST_EPHEM_GPU", "0")
+            expected = rule.in_constraint_batch(
+                ground_ephemeris, ra, dec, indices=indices
+            )
+            windows = rule.visibility_windows(
+                ground_ephemeris, ra, dec, indices=indices
+            )
+        if rule is earth:
+            assert max(map(len, windows)) > 32
+        actual = rule.in_constraint_batch(ground_ephemeris, ra, dec, indices=indices)
+        np.testing.assert_array_equal(actual, expected)
+        counts = rule.violated_count(ground_ephemeris, ra, dec, indices=indices)
+        np.testing.assert_array_equal(counts, expected.sum(axis=1))
+        observed = rule.visibility_windows(ground_ephemeris, ra, dec, indices=indices)
+        assert all(np.array_equal(a, b) for a, b in zip(observed, windows, strict=True))
+        # Mutate inputs in place with the same shape between calls.
+        ra.reverse()
+        indices[0], indices[1] = indices[1], indices[0]
+
+
+@requires_gpu
+def test_auto_dispatch_uses_native_for_simple_masks(
+    ground_ephemeris: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    indices = [0, 1] * 512
+    ra, dec = [10.0] * 4096, [20.0] * 4096
+    sun = re.SunConstraint(min_angle=45)
+    monkeypatch.setenv("RUST_EPHEM_GPU", "0")
+    expected = sun.in_constraint_batch(ground_ephemeris, ra, dec, indices=indices)
+    monkeypatch.setenv("RUST_EPHEM_GPU", "auto")
+    monkeypatch.setenv("RUST_EPHEM_CUBECL_BACKEND", "unknown")
+    np.testing.assert_array_equal(
+        sun.in_constraint_batch(ground_ephemeris, ra, dec, indices=indices), expected
+    )
+    with pytest.raises(RuntimeError, match="Unknown RUST_EPHEM_CUBECL_BACKEND"):
+        (sun | re.MoonConstraint(min_angle=45)).in_constraint_batch(
+            ground_ephemeris, ra, dec, indices=indices
+        )

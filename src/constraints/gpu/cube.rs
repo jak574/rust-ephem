@@ -237,6 +237,105 @@ fn fused_mask(
     output[word * 2 + 1] = uncertain;
 }
 
+/// The bit at index i of truth is the result for the leaf violations encoded
+/// by i. A zero summary width selects packed mask words. Otherwise each
+/// thread processes a row, returning one count or a length followed by
+/// inclusive 16-bit window pairs. A sentinel requests exact CPU evaluation
+/// for rows with uncertain cells or too many windows.
+#[cube(launch)]
+fn directions(
+    targets: &[f32],
+    epochs: &[f32],
+    output: &mut [u32],
+    truth: u32,
+    #[comptime] rules: usize,
+    #[comptime] summary: usize,
+) {
+    let unit = ABSOLUTE_POS;
+    let rows = targets.len() / 3;
+    let count = comptime!(rules);
+    let times = epochs.len() / (6 * count);
+    let width = comptime!(summary);
+    let words = times.div_ceil(32);
+    let mut target = unit;
+    let mut first = 0usize;
+    let mut stop = times;
+    if comptime!(summary == 0) {
+        if unit >= rows * words {
+            terminate!();
+        }
+        target = unit % rows;
+        first = (unit / rows) * 32;
+        stop = usize::min(times, first + 32);
+    } else if unit >= rows {
+        terminate!();
+    }
+    let i = target * 3;
+    let mut flags = 0u32;
+    let mut uncertain = 0u32;
+    let mut start = times;
+    for epoch in first..stop {
+        let mut pattern = 0u32;
+        let mut near = false;
+        #[unroll]
+        for rule in 0..count {
+            let t = (rule * times + epoch) * 6;
+            let dot = targets[i] * epochs[t]
+                + targets[i + 1] * epochs[t + 1]
+                + targets[i + 2] * epochs[t + 2];
+            let cosine = dot + epochs[t + 5] * (f32::abs(dot) - dot);
+            let upper = epochs[t + 3];
+            let lower = epochs[t + 4];
+            let violated = cosine > upper || cosine < lower;
+            pattern |= (violated as u32) << (rule as u32);
+            near = near
+                || f32::abs(cosine - upper) <= 2e-6_f32
+                || f32::abs(cosine - lower) <= 2e-6_f32;
+        }
+        let violation = (truth >> pattern) & 1u32;
+        if comptime!(summary == 0) {
+            flags |= violation << ((epoch - first) as u32);
+            uncertain |= (near as u32) << ((epoch - first) as u32);
+        } else {
+            uncertain |= near as u32;
+            if comptime!(summary == 1) {
+                flags += violation;
+            } else {
+                if violation == 0 && start == times {
+                    start = epoch;
+                }
+                if start < times && (violation != 0 || epoch + 1 == times) {
+                    if (flags as usize) + 1 < width {
+                        let last = (epoch as u32) - violation;
+                        output[target * width + 1 + flags as usize] =
+                            (start as u32) | (last << 16u32);
+                    } else {
+                        uncertain = 1;
+                    }
+                    flags += 1;
+                    start = times;
+                }
+            }
+        }
+    }
+    if comptime!(summary == 0) {
+        let word = target * words + first / 32;
+        output[word * 2] = flags;
+        output[word * 2 + 1] = uncertain;
+    } else {
+        if comptime!(summary > 1) {
+            // Initialize unused words before reading the whole record back.
+            for j in usize::min((flags as usize) + 1, width)..width {
+                output[target * width + j] = 0;
+            }
+        }
+        if uncertain != 0 {
+            flags = 0xffff_ffffu32;
+        }
+        output[target * width] = flags;
+    }
+}
+
 #[cube(launch)]
 fn catalogue(cones: &[f32], stars: &[f32], output: &mut [u32], #[comptime] nearest: bool) {
     let target = CUBE_POS;
@@ -451,8 +550,81 @@ pub(super) fn stray_cell_capacity(client: &Client) -> usize {
 #[derive(Clone, Copy)]
 pub(super) enum Kernel {
     Mask(Angle),
-    Fused { rules: usize, all: bool },
-    Catalogue { nearest: bool },
+    Directions {
+        rules: usize,
+        truth: u32,
+        summary: usize,
+    },
+    Fused {
+        rules: usize,
+        all: bool,
+    },
+    Catalogue {
+        nearest: bool,
+    },
+}
+
+/// Only the first few search blocks and single-tile catalogues are retained.
+/// A view into a large catalogue would keep its entire allocation alive.
+pub(super) enum Input {
+    Epochs,
+    Targets,
+    Catalogue,
+    Cones(usize),
+}
+
+/// Per thread retain at most 3 MiB of packed inputs and 3 MiB on each device.
+/// The device service and exact bytes identify an immutable upload. Python
+/// callers can mutate arrays and switch runtimes between successive calls.
+pub(super) fn upload_input(client: &Client, data: Bytes, input: Input) -> Handle {
+    use std::cell::RefCell;
+    struct Upload {
+        bytes: Bytes,
+        // Switching runtimes need not evict the other device's upload.
+        metal: Option<Handle>,
+        wgpu: Option<Handle>,
+    }
+    type Slot = Option<Upload>;
+    thread_local! {
+        static BUFFERS: RefCell<[Slot; 6]> = const { RefCell::new([const { None }; 6]) };
+    }
+    if data.len() > 512 * 1024 || !targets_first(client) {
+        return client.create(data);
+    }
+    let slot = match input {
+        Input::Epochs => 0,
+        Input::Targets => 1,
+        Input::Catalogue => 2,
+        Input::Cones(block) if block < 3 => 3 + block,
+        Input::Cones(_) => return client.create(data),
+    };
+    BUFFERS.with_borrow_mut(|buffers| {
+        let slot = &mut buffers[slot];
+        if slot
+            .as_ref()
+            .is_some_and(|saved| saved.bytes[..] != data[..])
+        {
+            *slot = None;
+        }
+        let saved = slot.get_or_insert_with(|| Upload {
+            bytes: data.shared(),
+            metal: None,
+            wgpu: None,
+        });
+        let entry = if client.name() == "metal" {
+            &mut saved.metal
+        } else {
+            &mut saved.wgpu
+        };
+        if let Some(handle) = entry {
+            if handle.service == client.service_id() {
+                return handle.clone();
+            }
+        }
+        let handle = client.create(shared_tile(&saved.bytes, 0, saved.bytes.len()));
+        *entry = Some(handle.clone());
+        handle
+    })
 }
 
 /// Move a freshly packed buffer into CubeCL without a second host copy.
@@ -514,27 +686,47 @@ pub(super) fn mask_word_capacity(client: &Client) -> usize {
     )
 }
 
-/// Queue a kernel for read_tiles. Each record holds two 32-bit words.
+/// Queue a kernel for read_tiles. Summaries specify their row width in words.
 pub(super) fn launch(
     client: &Client,
     kernel: Kernel,
     inputs: [&Handle; 2],
     records: usize,
 ) -> Handle {
-    let output = client.empty(records * 8);
+    let output = match kernel {
+        Kernel::Directions { summary, .. } if summary > 0 => client.empty(records * summary * 4),
+        _ => client.empty(records * 8),
+    };
     // All three allocations contain contiguous 32-bit elements.
     let arg = |handle: &Handle| unsafe {
         BufferArg::from_raw_parts(handle.clone(), handle.size() as usize / 4)
     };
     let width = workgroup_width(client);
     let groups = match kernel {
-        Kernel::Mask(_) | Kernel::Fused { .. } => records.div_ceil(width as usize),
+        Kernel::Directions { .. } | Kernel::Mask(_) | Kernel::Fused { .. } => {
+            records.div_ceil(width as usize)
+        }
         Kernel::Catalogue { .. } => records,
     };
     let groups = CubeCount::Static(groups as u32, 1, 1);
     let dim = CubeDim::new_1d(width);
     let [a, b] = inputs.map(arg);
     match kernel {
+        Kernel::Directions {
+            rules,
+            truth,
+            summary,
+        } => directions::launch(
+            client,
+            groups,
+            dim,
+            a,
+            b,
+            arg(&output),
+            truth,
+            rules,
+            summary,
+        ),
         Kernel::Mask(angle) => angular_mask::launch(
             client,
             groups,
