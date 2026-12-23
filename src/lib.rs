@@ -5,7 +5,7 @@ mod geometry;
 mod utils;
 
 // Re-export public API from ephemeris
-pub use ephemeris::position_velocity::PositionVelocityData;
+pub use ephemeris::position_velocity::{BodyRates, PositionVelocityData};
 pub use ephemeris::{
     FileEphemeris, GroundEphemeris, OEMEphemeris, ParquetEphemeris, SPICEEphemeris, TLEEphemeris,
 };
@@ -377,6 +377,7 @@ fn _rust_ephem(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FileEphemeris>()?;
     m.add_class::<ParquetEphemeris>()?;
     m.add_class::<PositionVelocityData>()?;
+    m.add_class::<BodyRates>()?;
     m.add_class::<PyConstraint>()?;
     m.add_class::<RouteResult>()?;
     m.add_class::<ConstraintResult>()?;

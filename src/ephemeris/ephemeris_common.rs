@@ -4,7 +4,7 @@ use numpy::IntoPyArray;
 use pyo3::{prelude::*, types::PyDateTime};
 use std::sync::OnceLock;
 
-use crate::ephemeris::position_velocity::PositionVelocityData;
+use crate::ephemeris::position_velocity::{BodyRates, PositionVelocityData};
 use crate::utils::celestial::compute_angular_radii_rad;
 use crate::utils::celestial::{calculate_moon_positions, calculate_sun_positions};
 use crate::utils::config::MAX_TIMESTAMPS;
@@ -404,6 +404,48 @@ fn apparent_body_positions_at(
 /// enough that rounding in the Sun's position (1.5e8 km) contributes no more.
 const APPARENT_VELOCITY_STEP_MICROSECONDS: i64 = 250_000;
 
+/// Sample offsets (in steps) and their weights in a derivative.
+type Stencil = &'static [(i32, f64)];
+
+/// The stencil that differentiates at each of `times` (`None` where the
+/// ephemeris is too short for one) and the times the stencils sample, in order.
+fn velocity_stencils(
+    data: &EphemerisData,
+    times: &[DateTime<Utc>],
+) -> (Vec<Option<Stencil>>, Vec<DateTime<Utc>>) {
+    let span = data.times.as_deref().and_then(|t| t.first().zip(t.last()));
+    let step = Duration::microseconds(APPARENT_VELOCITY_STEP_MICROSECONDS);
+    // A centred difference does not use the time itself.
+    const CENTRED: Stencil = &[(-1, -0.5), (1, 0.5)];
+    const FORWARD: Stencil = &[(0, -1.5), (1, 2.0), (2, -0.5)];
+    const BACKWARD: Stencil = &[(-2, 0.5), (-1, -2.0), (0, 1.5)];
+    let stencil = |time: &DateTime<Utc>| -> Option<Stencil> {
+        let (first, last) = span?;
+        let fits = |k: i32| *time + step * k >= *first && *time + step * k <= *last;
+        if fits(-1) && fits(1) {
+            Some(CENTRED)
+        } else if fits(2) {
+            Some(FORWARD)
+        } else if fits(-2) {
+            Some(BACKWARD)
+        } else {
+            None
+        }
+    };
+    let stencils: Vec<_> = times.iter().map(stencil).collect();
+    let samples = times
+        .iter()
+        .zip(&stencils)
+        .flat_map(|(time, stencil)| {
+            stencil
+                .unwrap_or(&[])
+                .iter()
+                .map(move |&(k, _)| *time + step * k)
+        })
+        .collect();
+    (stencils, samples)
+}
+
 /// Observer-centred apparent states (N x 6, km and km/s, GCRS axes) of a body
 /// at arbitrary times.
 ///
@@ -455,39 +497,8 @@ fn apparent_body_states_at(
             })
             .collect();
 
-    let span = data.times.as_deref().and_then(|t| t.first().zip(t.last()));
-    let step = Duration::microseconds(APPARENT_VELOCITY_STEP_MICROSECONDS);
     let h = APPARENT_VELOCITY_STEP_MICROSECONDS as f64 / 1e6;
-    // Per row: the sample offsets (in steps) and their weights in the
-    // derivative. A centred difference does not use the time itself.
-    type Stencil = &'static [(i32, f64)];
-    const CENTRED: Stencil = &[(-1, -0.5), (1, 0.5)];
-    const FORWARD: Stencil = &[(0, -1.5), (1, 2.0), (2, -0.5)];
-    const BACKWARD: Stencil = &[(-2, 0.5), (-1, -2.0), (0, 1.5)];
-    let stencil = |time: &DateTime<Utc>| -> Option<Stencil> {
-        let (first, last) = span?;
-        let fits = |k: i32| *time + step * k >= *first && *time + step * k <= *last;
-        if fits(-1) && fits(1) {
-            Some(CENTRED)
-        } else if fits(2) {
-            Some(FORWARD)
-        } else if fits(-2) {
-            Some(BACKWARD)
-        } else {
-            None
-        }
-    };
-    let stencils: Vec<_> = times.iter().map(stencil).collect();
-    let samples: Vec<DateTime<Utc>> = times
-        .iter()
-        .zip(&stencils)
-        .flat_map(|(time, stencil)| {
-            stencil
-                .unwrap_or(&[])
-                .iter()
-                .map(move |&(k, _)| *time + step * k)
-        })
-        .collect();
+    let (stencils, samples) = velocity_stencils(data, times);
     let sampled =
         apparent_body_positions_at(data, bodies, &samples, spice_kernel, &horizons, true)?;
     for (out, sampled) in out.iter_mut().zip(&sampled) {
@@ -507,6 +518,51 @@ fn apparent_body_states_at(
                 out[[i, j + 3]] = velocity[j];
             }
         }
+    }
+    Ok(out)
+}
+
+/// Rate of change (N x 3, per second, GCRS axes) of the aberrated direction of
+/// a fixed star seen in each of `directions` (unit vectors) at `times`: how
+/// the star field moves there as the observer's aberration changes.
+/// Differenced on the stencil of `apparent_body_states_at`, so the two
+/// subtract consistently; NaN where the ephemeris is too short for it.
+///
+/// The solar deflection of the stars is left out. It is not shared with the
+/// body, it has no meaning for a star behind the Sun, and it changes by under
+/// 1e-5 arcsec/s beyond a degree from the Sun.
+fn star_direction_rates(
+    data: &EphemerisData,
+    directions: &Array2<f64>,
+    times: &[DateTime<Utc>],
+) -> PyResult<Array2<f64>> {
+    let (_, corrections) = StatesAt::new(data, times, true, false)?.apparent(times, &[])?;
+    let (stencils, samples) = velocity_stencils(data, times);
+    let (_, sampled) = StatesAt::smoothed(data, &samples, false)?.apparent(&samples, &[])?;
+    let h = APPARENT_VELOCITY_STEP_MICROSECONDS as f64 / 1e6;
+    let mut sampled = sampled.iter();
+    let mut out = Array2::from_elem((times.len(), 3), f64::NAN);
+    for (i, stencil) in stencils.iter().enumerate() {
+        let Some(stencil) = stencil else { continue };
+        let seen = [directions[[i, 0]], directions[[i, 1]], directions[[i, 2]]];
+        // The star seen there: aberration moves it by ~1e-4 rad, so each pass
+        // of adding back the residual gains about four digits.
+        let mut star = seen;
+        for _ in 0..3 {
+            let reached = corrections[i].aberrate(star);
+            star = std::array::from_fn(|k| star[k] + seen[k] - reached[k]);
+        }
+        let mut rate = [0.0; 3];
+        for (_, weight) in *stencil {
+            let Some(correction) = sampled.next() else {
+                break;
+            };
+            let aberrated = correction.aberrate(star);
+            for j in 0..3 {
+                rate[j] += weight * aberrated[j] / h;
+            }
+        }
+        out.row_mut(i).assign(&ndarray::arr1(&rate));
     }
     Ok(out)
 }
@@ -1922,6 +1978,96 @@ pub trait EphemerisBase {
         Ok(result.into_any().unbind())
     }
 
+    /// Motion of a body on the sky relative to the fixed stars, per time: the
+    /// time derivative of the direction `get_body_pv` returns with the same
+    /// arguments, from its position `r` and velocity `v` (`u = r/|r|`,
+    /// `du/dt = (v - u (u.v)) / |r|`), projected on local east and north at
+    /// `u`. An apparent direction also moves with the star field as the
+    /// observer's aberration changes, so with `apparent` the aberration motion
+    /// of a fixed star at the same place (`star_direction_rates`) is subtracted.
+    #[allow(clippy::too_many_arguments)]
+    fn get_body_rates(
+        &self,
+        py: Python,
+        body: &str,
+        spice_kernel: Option<&str>,
+        use_horizons: bool,
+        times: Option<&Bound<PyAny>>,
+        apparent: bool,
+    ) -> PyResult<Py<BodyRates>> {
+        const RAD_TO_ARCSEC: f64 = 3600.0 * 180.0 / std::f64::consts::PI;
+        // Read the times once: they may be an iterator, and the star field needs them too.
+        let times = match (times, apparent) {
+            (None, false) => None,
+            _ => Some(self.body_times(times)?),
+        };
+        let states = match &times {
+            Some(times) => {
+                self.body_states_at(&[body], spice_kernel, use_horizons, times, apparent)?
+            }
+            None => self.body_states(&[body], spice_kernel, use_horizons, None, false)?,
+        }
+        .remove(0);
+        let n = states.nrows();
+        let mut directions = Array2::zeros((n, 3));
+        let mut rates = Array2::zeros((n, 3));
+        for (i, s) in states.outer_iter().enumerate() {
+            let distance = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            let u = [s[0] / distance, s[1] / distance, s[2] / distance];
+            let radial = u[0] * s[3] + u[1] * s[4] + u[2] * s[5];
+            for j in 0..3 {
+                directions[[i, j]] = u[j];
+                rates[[i, j]] = (s[j + 3] - u[j] * radial) / distance;
+            }
+        }
+        if let (Some(times), true) = (&times, apparent) {
+            rates -= &star_direction_rates(self.data(), &directions, times)?;
+        }
+        let mut out = BodyRates::default();
+        for (u, du) in directions.outer_iter().zip(rates.outer_iter()) {
+            let (ra, dec) = (u[1].atan2(u[0]), u[2].atan2(u[0].hypot(u[1])));
+            let east = du[1] * ra.cos() - du[0] * ra.sin();
+            let north = du[2] * dec.cos() - (du[0] * ra.cos() + du[1] * ra.sin()) * dec.sin();
+            let (east, north) = (east * RAD_TO_ARCSEC, north * RAD_TO_ARCSEC);
+            out.ra.push(ra.to_degrees().rem_euclid(360.0));
+            out.dec.push(dec.to_degrees());
+            out.ra_rate.push(east);
+            out.dec_rate.push(north);
+            out.rate.push(east.hypot(north));
+            // The second remainder maps a rounded-up 360 back to 0.
+            out.position_angle
+                .push(east.atan2(north).to_degrees().rem_euclid(360.0) % 360.0);
+        }
+        Py::new(py, out)
+    }
+
+    /// The times a body is asked for at: `times`, or the ephemeris grid.
+    fn body_times(&self, times: Option<&Bound<PyAny>>) -> PyResult<Vec<DateTime<Utc>>> {
+        match times {
+            Some(times) => {
+                require_at_most_1d(times, "times")?;
+                crate::utils::time_utils::python_datetimes_to_utc(times)
+            }
+            None => self.get_times(),
+        }
+    }
+
+    /// `body_states` at given times, the observer interpolated to them.
+    fn body_states_at(
+        &self,
+        bodies: &[&str],
+        spice_kernel: Option<&str>,
+        use_horizons: bool,
+        times: &[DateTime<Utc>],
+        apparent: bool,
+    ) -> PyResult<Vec<Array2<f64>>> {
+        if apparent {
+            apparent_body_states_at(self.data(), bodies, times, spice_kernel, use_horizons)
+        } else {
+            geometric_body_states_at(self.data(), bodies, times, spice_kernel, use_horizons)
+        }
+    }
+
     /// Observer-centred states (N x 6, km and km/s) of each of `bodies`: what
     /// `get_body_pv` returns for it.
     fn body_states(
@@ -1936,18 +2082,8 @@ pub trait EphemerisBase {
         use crate::utils::config::EARTH_NAIF_ID;
 
         if times.is_some() || apparent {
-            let times = match times {
-                Some(times) => {
-                    require_at_most_1d(times, "times")?;
-                    crate::utils::time_utils::python_datetimes_to_utc(times)?
-                }
-                None => self.get_times()?,
-            };
-            return if apparent {
-                apparent_body_states_at(self.data(), bodies, &times, spice_kernel, use_horizons)
-            } else {
-                geometric_body_states_at(self.data(), bodies, &times, spice_kernel, use_horizons)
-            };
+            let times = self.body_times(times)?;
+            return self.body_states_at(bodies, spice_kernel, use_horizons, &times, apparent);
         }
 
         let times = self

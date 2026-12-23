@@ -1,4 +1,5 @@
 from ._rust_ephem import (
+    BodyRates,
     Constraint,
     ElementwiseResult,
     FileEphemeris,
@@ -106,6 +107,7 @@ __all__ = [
     "AndConstraint",
     "AtLeastConstraint",
     "BodyConstraint",
+    "BodyRates",
     "BoresightOffsetConstraint",
     "BrightStarConstraint",
     "CombinedConstraintConfig",

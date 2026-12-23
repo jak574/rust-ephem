@@ -101,6 +101,45 @@ should select ``apparent=True`` and use the same planetary kernel and
 observer states. Remaining differences can reflect kernel or
 Earth-orientation inputs.
 
+Rates on the Sky
+----------------
+
+``get_body_rates()`` gives the motion of a body on the sky relative to the
+fixed stars: the rate at which to track it, or by which it trails in an
+exposure tracked on the stars. It takes the arguments of ``get_body_pv()``:
+
+.. code-block:: python
+
+    rates = ephem.get_body_rates("moon", apparent=True)
+    rates.ra, rates.dec             # direction, degrees
+    rates.ra_rate, rates.dec_rate   # eastward and northward, arcsec/s
+    rates.rate                      # total, arcsec/s
+    rates.position_angle            # direction of motion, degrees east of north
+
+``ra_rate`` is d(RA)/dt × cos(Dec), so it and ``dec_rate`` are rates along
+great circles and ``rate`` is their hypotenuse. The rates are the time
+derivative of the direction ``get_body_pv()`` returns with the same arguments,
+worked out from its position ``r`` and velocity ``v``: with ``u = r/|r|``,
+``du/dt = (v - u (u·v)) / |r|``, projected on local east and north at ``u``.
+They include the observer's own motion: the parallax of the Moon seen from low
+orbit can contribute about 4 arcseconds per second.
+
+With ``apparent=True`` the direction of the body also moves because the
+observer's aberration changes (by up to about 0.006 arcsec/s in low orbit),
+and the stars around the body move with it. That shared motion is removed: the
+motion of a fixed star at the same apparent place, from the aberration
+``apparent_target_at()`` applies, differenced over the same half second as the
+apparent velocity, is subtracted. The error that the interpolated observer's
+acceleration leaves in the apparent velocity is common to the body and the
+star, so it cancels too. The changing solar deflection of the stars is not
+removed: it is under 1e-5 arcsec/s beyond a degree from the Sun. With
+``apparent=False`` the stars do not move and the rates are simply those of the
+geometric direction.
+
+East and north are not defined at a celestial pole: there ``rate`` is still
+right, but ``ra_rate``, ``dec_rate`` and ``position_angle`` are along
+arbitrary axes.
+
 Body Identifiers
 ----------------
 

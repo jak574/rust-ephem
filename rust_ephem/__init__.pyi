@@ -2,6 +2,9 @@
 
 # Re-export from _rust_ephem
 from rust_ephem._rust_ephem import (
+    BodyRates as BodyRates,
+)
+from rust_ephem._rust_ephem import (
     Constraint as Constraint,
 )
 from rust_ephem._rust_ephem import (
@@ -274,6 +277,7 @@ __all__ = [
     "AndConstraint",
     "AtLeastConstraint",
     "BodyConstraint",
+    "BodyRates",
     "BoresightOffsetConstraint",
     "BrightStarConstraint",
     "CombinedConstraintConfig",

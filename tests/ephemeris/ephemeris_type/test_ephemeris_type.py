@@ -77,6 +77,7 @@ class TestEphemerisABCBehavior:
             "apparent_target_at",
             "astrometric_target_at",
             "get_body_pv",
+            "get_body_rates",
             "obsgeoloc",
             "obsgeovel",
             "latitude",
