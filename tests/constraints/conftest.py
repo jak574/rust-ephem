@@ -151,6 +151,7 @@ class DummyConstraintBackend:
         indices: object,
         n_roll_samples: object = None,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> DummyRustResult:
         self.evaluate_calls.append(
             (ephemeris, target_ra, target_dec, times, indices, n_roll_samples)
@@ -166,6 +167,7 @@ class DummyConstraintBackend:
         indices: object,
         n_roll_samples: object = None,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[DummyRustResult]:
         self.evaluate_batch_calls.append(
             (ephemeris, target_ras, target_decs, times, indices, n_roll_samples)
@@ -181,6 +183,7 @@ class DummyConstraintBackend:
         indices: object,
         n_roll_samples: object = None,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         self.batch_calls.append(
             (ephemeris, target_ras, target_decs, times, indices, n_roll_samples)
@@ -196,6 +199,7 @@ class DummyConstraintBackend:
         target_roll: object = None,
         n_roll_samples: object = None,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> str:
         self.single_calls.append(
             (time, ephemeris, target_ra, target_dec, target_roll, n_roll_samples)
@@ -214,6 +218,7 @@ class DummyConstraintBackend:
         apparent: bool = False,
         target_rolls: object = None,
         n_roll_samples: object = None,
+        target_apparent: bool = False,
     ) -> DummyRustResult:
         self.evaluate_moving_body_calls.append(
             (ephemeris, ras, decs, times, body, use_horizons, spice_kernel)

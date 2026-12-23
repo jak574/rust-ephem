@@ -308,8 +308,10 @@ impl PyConstraint {
         n_roll_samples: usize,
         with_values: bool,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<(Vec<DateTime<Utc>>, DiagonalEvaluation)> {
         Self::validate_n_roll_samples(n_roll_samples)?;
+        Self::validate_target_apparent(apparent, target_apparent)?;
         if target_ras.len() != target_decs.len() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "target_ras and target_decs must have the same length",
@@ -373,6 +375,10 @@ impl PyConstraint {
                     let (rows, local) = distinct_rows(indices, n_source);
                     let (view, aberrations) = SampledEphemeris::apparent(ephem, &rows)?;
                     let correct = |i: usize| {
+                        // A proper direction is used as it is.
+                        if target_apparent {
+                            return (target_ras[i], target_decs[i]);
+                        }
                         aberrations[local[i]].apply_radec_deg(target_ras[i], target_decs[i])
                     };
                     let (ras, decs): (Vec<f64>, Vec<f64>) =
@@ -429,6 +435,7 @@ impl PyConstraint {
         rolls: Option<&[f64]>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<ndarray::Array2<bool>> {
         if apparent {
             // The observer and body states depend on the selected times
@@ -438,6 +445,19 @@ impl PyConstraint {
                 None => (0..ephemeris.get_times()?.len()).collect(),
             };
             let (view, aberrations) = SampledEphemeris::apparent(ephemeris, &rows)?;
+            if target_apparent {
+                // Proper directions are already in the frame of the view.
+                return self.mask_rows(
+                    &view,
+                    None,
+                    target_ras,
+                    target_decs,
+                    rolls,
+                    n_roll_samples,
+                    false,
+                    false,
+                );
+            }
             return self.apparent_batch(
                 view,
                 aberrations,
@@ -530,11 +550,13 @@ impl PyConstraint {
         target_rolls: Option<Vec<f64>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
         #[cfg(feature = "cubecl")] packed: PackedSummary<T>,
         summarise: impl Fn(&[bool]) -> T + Sync,
         mut collect: impl FnMut(T),
     ) -> PyResult<usize> {
         Self::validate_n_roll_samples(n_roll_samples)?;
+        Self::validate_target_apparent(apparent, target_apparent)?;
         let target_ras = extract_f64s(target_ras, "target_ras")?;
         let target_decs = extract_f64s(target_decs, "target_decs")?;
         let n_targets = target_ras.len();
@@ -586,6 +608,7 @@ impl PyConstraint {
                     rolls,
                     n_roll_samples,
                     apparent,
+                    target_apparent,
                 )?;
                 let summaries: Vec<T> = match mask.as_slice() {
                     Some(cells) if n_times > 0 => {
@@ -779,6 +802,7 @@ impl PyConstraint {
     /// needs each target corrected per time before it is handed over, which is
     /// done along the shorter side of the grid: per time column for a wide
     /// grid, per target for a long one.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn grid_apparent(
         &self,
         ephemeris: &dyn EphemerisBase,
@@ -787,6 +811,7 @@ impl PyConstraint {
         time_indices: Option<&[usize]>,
         n_roll_samples: usize,
         target_roll: Option<f64>,
+        target_apparent: bool,
     ) -> PyResult<GridEvaluation> {
         let evaluator = &*self.evaluator;
         let rows: Vec<usize> = match time_indices {
@@ -795,8 +820,15 @@ impl PyConstraint {
         };
         let (view, aberrations) = SampledEphemeris::apparent(ephemeris, &rows)?;
         let (n_targets, n_times) = (target_ras.len(), rows.len());
-        if evaluator.applies_target_corrections() && !evaluator.is_roll_dependent() {
-            let view = view.with_target_corrections(aberrations);
+        // Proper directions are already in the frame of the view: nothing to correct.
+        let kernels_correct =
+            evaluator.applies_target_corrections() && !evaluator.is_roll_dependent();
+        if target_apparent || kernels_correct {
+            let view = if target_apparent {
+                view
+            } else {
+                view.with_target_corrections(aberrations)
+            };
             return Self::grid_geometric(
                 evaluator,
                 &view,
@@ -915,6 +947,16 @@ impl PyConstraint {
             values,
             cause_value_keys: std::sync::Arc::new(Self::cause_value_keys_for(evaluator, &view)?),
         })
+    }
+
+    /// A target given as a proper direction only has a meaning in apparent evaluation.
+    pub(super) fn validate_target_apparent(apparent: bool, target_apparent: bool) -> PyResult<()> {
+        if target_apparent && !apparent {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "target_apparent=True requires apparent=True",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn validate_target_roll(roll: f64) -> PyResult<()> {
@@ -1195,7 +1237,9 @@ impl PyConstraint {
         n_roll_samples: usize,
         target_roll: Option<f64>,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<GridEvaluation> {
+        Self::validate_target_apparent(apparent, target_apparent)?;
         if apparent {
             self.grid_apparent(
                 ephemeris,
@@ -1204,6 +1248,7 @@ impl PyConstraint {
                 time_indices,
                 n_roll_samples,
                 target_roll,
+                target_apparent,
             )
         } else {
             Self::grid_geometric(

@@ -526,6 +526,7 @@ class Constraint:
         margin_deg: float = 5.0,
         grow_margin: bool = True,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> RouteResult: ...
     @staticmethod
     def sun_proximity(min_angle: float, max_angle: float | None = None) -> Constraint:
@@ -1030,6 +1031,7 @@ class Constraint:
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> ConstraintResult:
         """
         Evaluate constraint against ephemeris data.
@@ -1078,6 +1080,7 @@ class Constraint:
         target_rolls: list[float] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[ConstraintResult]:
         """
         Evaluate constraint against multiple targets and return one result per target.
@@ -1116,6 +1119,7 @@ class Constraint:
         target_rolls: list[float] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         """
         Check if targets are in-constraint for multiple RA/Dec positions (vectorized).
@@ -1164,6 +1168,7 @@ class Constraint:
         target_rolls: list[float] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> tuple[npt.NDArray[np.int64], int]:
         """Number of times at which each target violates the constraint.
 
@@ -1188,6 +1193,7 @@ class Constraint:
         target_rolls: list[float] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64], int]:
         """Runs of consecutive times at which each target does not violate the
         constraint: the visibility windows of every row of
@@ -1213,6 +1219,7 @@ class Constraint:
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: list[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         """Check targets paired elementwise with times (no target x time grid).
 
@@ -1257,6 +1264,7 @@ class Constraint:
         target_rolls: list[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> GridResult:
         """Like :meth:`evaluate_batch`, returning the grid as arrays."""
 
@@ -1274,6 +1282,7 @@ class Constraint:
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: list[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> ElementwiseResult:
         """Like :meth:`in_constraint_elementwise`, plus per-element ``constraint_values``."""
 
@@ -1286,6 +1295,7 @@ class Constraint:
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> bool | list[bool]:
         """
         Check if the target is in-constraint at given time(s).
@@ -1379,6 +1389,7 @@ class Constraint:
         apparent: bool = False,
         target_rolls: list[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        target_apparent: bool = False,
     ) -> MovingBodyResult:
         """
         Evaluate constraint for a moving body (varying RA/Dec over time).

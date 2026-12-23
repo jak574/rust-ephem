@@ -496,6 +496,7 @@ class RustConstraintMixin(BaseModel):
         indices: int | list[int] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[ConstraintResult]:
         """Evaluate a batch where all targets share the same roll semantics."""
         rust_constraint = self._resolve_evaluation_constraint(None)
@@ -508,6 +509,7 @@ class RustConstraintMixin(BaseModel):
             indices,
             n_roll_samples=n_roll_samples,
             apparent=apparent,
+            target_apparent=target_apparent,
         )
         return [
             ConstraintResult._from_rust_result(rust_result)
@@ -527,6 +529,7 @@ class RustConstraintMixin(BaseModel):
         indices: int | list[int] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         """Evaluate a batch where all targets share the same roll semantics."""
         # When target_roll is None and the tree is roll-dependent the Rust backend
@@ -547,6 +550,7 @@ class RustConstraintMixin(BaseModel):
                 indices,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             ),
         )
 
@@ -714,6 +718,7 @@ class RustConstraintMixin(BaseModel):
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> ConstraintResult:
         """
         Evaluate the constraint using the Rust backend.
@@ -739,6 +744,9 @@ class RustConstraintMixin(BaseModel):
                 Default :data:`DEFAULT_N_ROLL_SAMPLES` (360 ≈ 1° resolution).
             apparent: Measure angles as the observer sees them (see
                 :meth:`in_constraint_elementwise`). Default ``False``.
+            target_apparent: The target is already a proper direction (see
+                :meth:`in_constraint_batch`). Needs ``apparent=True``. Default
+                ``False``.
 
         Returns:
             ConstraintResult containing violation windows
@@ -761,6 +769,7 @@ class RustConstraintMixin(BaseModel):
             indices,
             n_roll_samples=n_roll_samples,
             apparent=apparent,
+            target_apparent=target_apparent,
             **roll_kwargs,
         )
 
@@ -781,6 +790,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[ConstraintResult]:
         """Evaluate the constraint for multiple targets and return one result per target.
 
@@ -791,6 +801,9 @@ class RustConstraintMixin(BaseModel):
                 the same length as ``target_ras`` and ``target_decs``. Each entry may be
                 ``None`` to sweep all rolls for that target, or a float for a fixed roll.
                 Pass ``None`` (not a list) to sweep rolls for all targets uniformly.
+            target_apparent: The targets are already proper directions (see
+                :meth:`in_constraint_batch`). Needs ``apparent=True``. Default
+                ``False``.
         """
         if n_roll_samples <= 0:
             raise ValueError("n_roll_samples must be a positive integer")
@@ -809,6 +822,7 @@ class RustConstraintMixin(BaseModel):
                 indices=indices,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
 
         if any(roll is None for roll in normalized_target_rolls):
@@ -824,6 +838,7 @@ class RustConstraintMixin(BaseModel):
                 indices=indices,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
             if not fixed:
                 return free_results
@@ -836,6 +851,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=[normalized_target_rolls[i] for i in fixed],
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
             ordered = dict(zip(free + fixed, free_results + fixed_results, strict=True))
             return [ordered[i] for i in range(len(target_ras))]
@@ -849,6 +865,7 @@ class RustConstraintMixin(BaseModel):
             target_rolls=cast(list[float], normalized_target_rolls),
             n_roll_samples=n_roll_samples,
             apparent=apparent,
+            target_apparent=target_apparent,
         )
         return [ConstraintResult._from_rust_result(result) for result in rust_results]
 
@@ -866,6 +883,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         """
         Check if targets are in-constraint for multiple RA/Dec positions (vectorized).
@@ -899,6 +917,15 @@ class RustConstraintMixin(BaseModel):
                 (``ensure_planetary_ephemeris()``). The default, ``False``, keeps
                 the geometric convention. See "Geometric and apparent angles" in
                 the constraints documentation for what is and is not corrected.
+            target_apparent: With ``apparent=True``, take the target coordinates
+                as proper directions already: where the observer sees the
+                targets, such as a commanded pointing or the coordinates given by
+                ``apparent_target_at`` or by
+                ``evaluate_moving_body(body=..., apparent=True)``. They are used
+                as they are, with no deflection or aberration applied to them;
+                the bodies are still placed where they are seen. Raises
+                ``ValueError`` without ``apparent=True``. The default, ``False``,
+                takes them as catalogue (ICRS) coordinates.
 
         Returns:
             2D numpy array of shape (n_targets, n_times) with boolean violation status
@@ -920,6 +947,7 @@ class RustConstraintMixin(BaseModel):
                 indices=indices,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
 
         if any(roll is None for roll in normalized_target_rolls):
@@ -935,6 +963,7 @@ class RustConstraintMixin(BaseModel):
                 indices=indices,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
             if not fixed:
                 return free_mask
@@ -949,6 +978,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=[normalized_target_rolls[i] for i in fixed],
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
             return result
 
@@ -963,6 +993,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=cast(list[float], normalized_target_rolls),
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             ),
         )
 
@@ -1027,6 +1058,7 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         fraction: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.int64] | npt.NDArray[np.float64]:
         """Count the times at which each target is in-constraint.
 
@@ -1062,6 +1094,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=rolls,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
         if not fraction:
             return counts
@@ -1079,6 +1112,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[npt.NDArray[np.int64]]:
         """Find the visibility windows of each target.
 
@@ -1115,6 +1149,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=rolls,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             )
             if len(members) == 0:
                 continue
@@ -1171,6 +1206,7 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: Sequence[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]:
         """Check targets paired elementwise with times (no target x time grid).
 
@@ -1202,6 +1238,9 @@ class RustConstraintMixin(BaseModel):
                 (``ensure_planetary_ephemeris()``). The default, ``False``, keeps
                 the geometric convention. See "Geometric and apparent angles" in
                 the constraints documentation for what is and is not corrected.
+            target_apparent: The targets are already proper directions (see
+                :meth:`in_constraint_batch`). Needs ``apparent=True``. Default
+                ``False``.
             roll_offsets: Optional per-element spacecraft roll, in degrees from
                 the nominal roll of that element, in place of ``target_rolls``
                 (the two cannot be combined). The nominal roll is the one that
@@ -1233,6 +1272,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=rolls,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
                 roll_offsets=offsets,
             ),
         )
@@ -1247,14 +1287,15 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: Sequence[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> ElementwiseResult:
         """Evaluate targets paired elementwise with times, with per-element values.
 
         Same pairing, time handling, roll semantics (``target_rolls`` or
-        ``roll_offsets``), ``apparent`` option and polarity as
-        :meth:`in_constraint_elementwise`. With ``apparent=True`` the
+        ``roll_offsets``), ``apparent`` and ``target_apparent`` options and
+        polarity as :meth:`in_constraint_elementwise`. With ``apparent=True`` the
         ``constraint_values`` are the apparent angles; ``ras`` and ``decs`` remain
-        the catalogue coordinates passed in.
+        the coordinates passed in.
 
         Returns:
             :class:`~rust_ephem.ElementwiseResult` with ``constraint_array``
@@ -1278,6 +1319,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=rolls,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
                 roll_offsets=offsets,
             ),
         )
@@ -1296,12 +1338,13 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> GridResult:
         """Evaluate every target at every time and return the grid as arrays.
 
-        Same arguments, time handling, roll semantics, ``apparent`` option and
-        polarity as :meth:`evaluate_batch`, but without building one result per
-        target: the mask, the named values and the per-rule masks come back as
+        Same arguments, time handling, roll semantics, ``apparent`` and
+        ``target_apparent`` options and polarity as :meth:`evaluate_batch`, but
+        without building one result per target: the mask, the named values and the per-rule masks come back as
         ``(n_targets, n_times)`` arrays. Use it when the values of the whole
         grid are wanted; use :meth:`in_constraint_batch` for the mask alone and
         :meth:`evaluate_batch` when every target's violation windows are.
@@ -1320,6 +1363,9 @@ class RustConstraintMixin(BaseModel):
             n_roll_samples: Roll angles swept in the free-roll case.
             apparent: Measure angles as the observer sees them rather than
                 geometrically (see :meth:`in_constraint_batch`).
+            target_apparent: The targets are already proper directions (see
+                :meth:`in_constraint_batch`). Needs ``apparent=True``. Default
+                ``False``.
 
         Returns:
             :class:`~rust_ephem.GridResult` with ``constraint_array``
@@ -1352,6 +1398,7 @@ class RustConstraintMixin(BaseModel):
                 target_rolls=rolls,
                 n_roll_samples=n_roll_samples,
                 apparent=apparent,
+                target_apparent=target_apparent,
             ),
         )
 
@@ -1364,6 +1411,7 @@ class RustConstraintMixin(BaseModel):
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> bool | list[bool]:
         """Check if target is in-constraint at given time(s).
 
@@ -1397,6 +1445,9 @@ class RustConstraintMixin(BaseModel):
             apparent: Measure angles as the observer sees them rather than
                 geometrically (see :meth:`in_constraint_batch`). Needs a planetary
                 SPICE kernel. Default ``False``.
+            target_apparent: The target is already a proper direction (see
+                :meth:`in_constraint_batch`). Needs ``apparent=True``. Default
+                ``False``.
 
         Returns:
             True if constraint is violated at the given time(s) (in-constraint).
@@ -1420,6 +1471,7 @@ class RustConstraintMixin(BaseModel):
                 target_roll,
                 n_roll_samples,
                 apparent,
+                target_apparent,
             ),
         )
 
@@ -1473,6 +1525,7 @@ class RustConstraintMixin(BaseModel):
         margin_deg: float = 5.0,
         grow_margin: bool = True,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> RouteResult:
         """Find a single waypoint around a sampled constraint crossing.
 
@@ -1503,6 +1556,9 @@ class RustConstraintMixin(BaseModel):
         sees it (apparent Earth, Sun and Moon; end points taken to their proper
         directions, as in :meth:`in_constraint_batch`). The waypoint is still
         returned in catalogue (ICRS) coordinates. Needs a planetary SPICE kernel.
+        With ``target_apparent=True`` as well, the end points are proper
+        directions already: they are used, and the waypoint is returned, as
+        proper directions.
         """
         constraint = cast(
             rust_ephem.Constraint, self._resolve_evaluation_constraint(target_roll)
@@ -1521,6 +1577,7 @@ class RustConstraintMixin(BaseModel):
             margin_deg=margin_deg,
             grow_margin=grow_margin,
             apparent=apparent,
+            target_apparent=target_apparent,
         )
 
     def instantaneous_field_of_regard(
@@ -1605,6 +1662,7 @@ class RustConstraintMixin(BaseModel):
         apparent: bool = False,
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        target_apparent: bool = False,
     ) -> MovingVisibilityResult:
         """Evaluate constraint for a moving body (varying RA/Dec over time).
 
@@ -1652,6 +1710,11 @@ class RustConstraintMixin(BaseModel):
             n_roll_samples: Number of roll angles swept for a sample without a
                 roll when the constraint is roll-dependent. Uniformly spaced
                 over [0°, 360°). Default :data:`DEFAULT_N_ROLL_SAMPLES`.
+            target_apparent: With ``apparent=True``, the supplied track is
+                already the body's proper direction (see
+                :meth:`in_constraint_batch`) and is not corrected. No effect
+                with ``body``, whose coordinates are apparent already. Needs
+                ``apparent=True``. Default ``False``.
 
         Returns:
             MovingVisibilityResult with per-timestamp violation flags, visibility flags,
@@ -1699,6 +1762,7 @@ class RustConstraintMixin(BaseModel):
             apparent,
             target_rolls=rolls,
             n_roll_samples=n_roll_samples,
+            target_apparent=target_apparent,
         )
 
         # Convert Rust VisibilityWindow objects to VisibilityWindowResult
