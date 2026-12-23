@@ -76,6 +76,7 @@ class TestEphemerisABCBehavior:
             "moon_pv_at",
             "apparent_target_at",
             "astrometric_target_at",
+            "solar_optimal_roll",
             "get_body_pv",
             "obsgeoloc",
             "obsgeovel",

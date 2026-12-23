@@ -418,6 +418,28 @@ impl ParquetEphemeris {
         self.get_astrometric_target_at(py, ras, decs, times, motion)
     }
 
+    /// Solar-optimal spacecraft roll(s) (degrees in [0, 360)) of catalogue targets at arbitrary time(s)
+    #[pyo3(signature = (ras, decs, times, *, panel_normal=(0.0, 1.0, 0.0), apparent=false))]
+    fn solar_optimal_roll(
+        &self,
+        py: Python,
+        ras: &Bound<PyAny>,
+        decs: &Bound<PyAny>,
+        times: &Bound<PyAny>,
+        panel_normal: (f64, f64, f64),
+        apparent: bool,
+    ) -> PyResult<Py<PyAny>> {
+        crate::ephemeris::ephemeris_common::solar_optimal_roll_at(
+            self,
+            py,
+            ras,
+            decs,
+            times,
+            panel_normal.into(),
+            apparent,
+        )
+    }
+
     #[getter]
     fn obsgeoloc(&self, py: Python) -> PyResult<Option<Py<PyAny>>> {
         self.get_obsgeoloc(py)

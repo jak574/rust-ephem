@@ -303,6 +303,58 @@ class Ephemeris(abc.ABC):
         """
         ...
 
+    @abc.abstractmethod
+    def solar_optimal_roll(
+        self,
+        ras: float | Sequence[float] | npt.NDArray[np.float64],
+        decs: float | Sequence[float] | npt.NDArray[np.float64],
+        times: "datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time",
+        *,
+        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        apparent: bool = False,
+    ) -> npt.NDArray[np.float64]:
+        """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
+
+        The roll that turns the solar panel most nearly toward the Sun: the
+        roll ``SolarRollConstraint`` measures ``tolerance_deg`` from and, with
+        the default ``panel_normal``, the nominal roll ``roll_offsets`` are
+        measured from. It is the spacecraft roll ``target_roll`` takes: a
+        right-handed rotation about the boresight, zero with body +Y to local
+        east and +Z to local north.
+
+        ``ras``, ``decs`` and ``times`` are paired row by row; any of them may
+        be a single value used for every row.
+
+        Where the target lies along the Sun or anti-Sun line the Sun has no
+        component across the boresight, so no roll is better than another and
+        ``SolarRollConstraint`` is satisfied at every roll. The value returned
+        there is finite but arbitrary; it is still the roll ``roll_offsets``
+        are measured from.
+
+        Args:
+            ras: Catalogue (ICRS) right ascension(s) in degrees: a value or
+                a one-dimensional sequence.
+            decs: Catalogue (ICRS) declination(s) in degrees, from -90 to 90:
+                a value or a one-dimensional sequence.
+            times: A datetime, an iterable of datetimes or a one-dimensional
+                ``datetime64`` array (read as UTC), or an astropy ``Time``.
+            panel_normal: Body-frame normal of the solar panel, as
+                ``SolarRollConstraint.panel_normal``.
+            apparent: Place the Sun and the targets where they are seen, as
+                constraint evaluation does with ``apparent=True``.
+
+        Returns:
+            ``(N,)`` array of rolls in degrees, in [0, 360), in input order.
+
+        Raises:
+            ValueError: If a time is outside the ephemeris span, the lengths do
+                not match, an argument has more than one dimension, a
+                coordinate is not finite or a declination is outside -90 to
+                90, or ``panel_normal`` is not finite or has no Y or Z
+                component.
+        """
+        ...
+
     @property
     @abc.abstractmethod
     def obsgeoloc(self) -> npt.NDArray[np.float64]:
