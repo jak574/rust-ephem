@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from rust_ephem.constraints import ConstraintResult
+from rust_ephem.constraints import ConstraintResult, VisibilityWindowResult
 
 
 class TestConstraintResult:
@@ -26,7 +26,14 @@ class TestConstraintResult:
         constraint_result_with_rust_ref: tuple[ConstraintResult, Any],
     ) -> None:
         result, rust_result = constraint_result_with_rust_ref
-        assert result.visibility == rust_result.visibility
+        (window,) = result.visibility
+        (expected,) = rust_result.visibility
+        assert isinstance(window, VisibilityWindowResult)
+        assert window.start_time == expected.start_time
+        assert window.end_time == expected.end_time
+        assert window.duration_seconds == expected.duration_seconds
+        assert window.start_cause is None
+        assert window.end_cause == ["sun"]
 
     def test_in_constraint(
         self,

@@ -113,6 +113,17 @@ A visibility window runs from the first to the last of a run of consecutive
 visible samples. A single visible sample is a window too: its ``start_time``
 and ``end_time`` are equal and its ``duration_seconds`` is 0.
 
+The result is a Pydantic model, and its JSON includes the visibility windows:
+
+.. code-block:: python
+
+   payload = result.model_dump_json()
+   # {"violations": [...], "all_satisfied": false, "constraint_name": "...",
+   #  "visibility": [{"start_time": "2024-01-01T00:47:00Z",
+   #                  "end_time": "2024-01-01T01:34:00Z",
+   #                  "duration_seconds": 2820.0,
+   #                  "start_cause": ["sun"], "end_cause": ["sun"]}, ...]}
+
 
 Combining Constraints
 ---------------------

@@ -26,8 +26,6 @@ from .ephemeris import Ephemeris
 DEFAULT_N_POINTS: int
 DEFAULT_N_ROLL_SAMPLES: int
 
-from rust_ephem import VisibilityWindow
-
 class RollReference(str, Enum):
     SUN = "sun"
     NORTH = "north"
@@ -56,7 +54,7 @@ class ConstraintResult(BaseModel):
     @property
     def cause_value_keys(self) -> dict[str, list[str]]: ...
     @property
-    def visibility(self) -> list[VisibilityWindow]: ...
+    def visibility(self) -> list[VisibilityWindowResult]: ...
     def total_violation_duration(self) -> float: ...
     def in_constraint(self, time: datetime) -> bool: ...
 

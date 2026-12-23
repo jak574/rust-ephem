@@ -26,6 +26,7 @@ from pydantic import (
     SerializationInfo,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    computed_field,
     field_validator,
     model_serializer,
     model_validator,
@@ -65,6 +66,16 @@ class ConstraintViolation(BaseModel):
     description: str = Field(
         ..., description="Human-readable description of the violation"
     )
+
+
+class VisibilityWindowResult(BaseModel):
+    """A visibility window: a run of consecutive visible samples."""
+
+    start_time: datetime
+    end_time: datetime
+    duration_seconds: float
+    start_cause: list[str] | None = None
+    end_cause: list[str] | None = None
 
 
 class ConstraintResult(BaseModel):
@@ -169,7 +180,7 @@ class ConstraintResult(BaseModel):
 
     @property
     def cause_value_keys(self) -> dict[str, list[str]]:
-        """Map from a ``VisibilityWindow.start_cause``/``end_cause`` tag to the
+        """Map from a visibility window ``start_cause``/``end_cause`` tag to the
         ``constraint_values`` key(s) it corresponds to.
 
         The two namespaces use different prefixing conventions - cause tags are
@@ -183,12 +194,25 @@ class ConstraintResult(BaseModel):
             return self._rust_result_ref.cause_value_keys
         return {}
 
+    # Computed on access, and by model_dump()/model_dump_json().
+    @computed_field(  # type: ignore[prop-decorator]
+        description="Visibility windows when the constraint is satisfied"
+    )
     @property
-    def visibility(self) -> list[rust_ephem.VisibilityWindow]:
+    def visibility(self) -> list[VisibilityWindowResult]:
         """Visibility windows when the constraint is satisfied (target visible)."""
-        if self._rust_result_ref is not None:
-            return self._rust_result_ref.visibility
-        return []
+        if self._rust_result_ref is None:
+            return []
+        return [
+            VisibilityWindowResult(
+                start_time=window.start_time,
+                end_time=window.end_time,
+                duration_seconds=window.duration_seconds,
+                start_cause=window.start_cause,
+                end_cause=window.end_cause,
+            )
+            for window in self._rust_result_ref.visibility
+        ]
 
     def total_violation_duration(self) -> float:
         """Get the total duration of violations in seconds."""
@@ -3758,16 +3782,6 @@ CombinedConstraintConfig: TypeAdapter[ConstraintConfig] = TypeAdapter(Constraint
 ConstraintListConfig: TypeAdapter[list[ConstraintConfig]] = TypeAdapter(
     list[ConstraintConfig]
 )
-
-
-class VisibilityWindowResult(BaseModel):
-    """Visibility window for a moving target."""
-
-    start_time: datetime
-    end_time: datetime
-    duration_seconds: float
-    start_cause: list[str] | None = None
-    end_cause: list[str] | None = None
 
 
 class MovingVisibilityResult(BaseModel):

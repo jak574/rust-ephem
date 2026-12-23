@@ -243,7 +243,7 @@ field-of-regard computation.
 Which Constraint Caused a Window to Start/End
 ----------------------------------------------
 
-Every ``VisibilityWindow`` also carries ``start_cause`` and ``end_cause``: the
+Every visibility window also carries ``start_cause`` and ``end_cause``: the
 short tag(s) of the leaf constraint(s) whose own pass/fail state changed at
 that exact boundary sample. This tells you which part of a composite
 constraint actually opened or closed a window, without evaluating each child

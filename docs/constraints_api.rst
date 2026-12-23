@@ -3316,7 +3316,25 @@ Result of constraint evaluation containing all violation information.
    - ``cause_value_keys`` (dict[str, list[str]]): Map from a ``start_cause``/
      ``end_cause`` tag to the ``constraint_values`` key(s) it corresponds to. See
      :ref:`visibility-window-cause` below.
-   - ``visibility`` (list[VisibilityWindow]): Contiguous windows when target is visible
+   - ``visibility`` (list[VisibilityWindowResult]): Contiguous windows when target is
+     visible (computed on access)
+
+   ``ConstraintResult`` is a Pydantic model. ``model_dump()`` and
+   ``model_dump_json()`` contain ``violations``, ``all_satisfied``,
+   ``constraint_name`` and the ``visibility`` windows, and
+   ``model_json_schema(mode="serialization")`` describes them, so a result can
+   be returned from a web API as it is. The windows are derived from the
+   evaluation: a result parsed back from its JSON has the violations but an
+   empty ``visibility``.
+
+   .. code-block:: python
+
+      import json
+
+      payload = json.loads(result.model_dump_json())
+      for window in payload["visibility"]:
+          print(window["start_time"], window["end_time"], window["duration_seconds"])
+          # 2024-01-01T00:47:00Z 2024-01-01T01:34:00Z 2820.0
 
    **Methods:**
 
@@ -3582,7 +3600,7 @@ Limits of the option:
 Visibility Window Causes
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Every ``VisibilityWindow`` in ``result.visibility`` carries ``start_cause`` and
+Every window in ``result.visibility`` carries ``start_cause`` and
 ``end_cause``: the tag(s) of the leaf constraint(s) whose own pass/fail state
 flipped at that exact boundary sample. This answers "which constraint ended
 to let the window start" and "which constraint started to end the window" for
@@ -3749,7 +3767,15 @@ VisibilityWindow
 
 Time window when the observation target is not constrained (visible).
 
-.. py:class:: VisibilityWindow
+``ConstraintResult.visibility``, ``MovingVisibilityResult.visibility`` and
+``visibility_windows_from_flags()`` return ``VisibilityWindowResult``, a
+Pydantic model with the attributes below, ``start_cause`` and ``end_cause``
+(see :ref:`visibility-window-cause`). The native ``Constraint`` API and
+``GridResult.target()`` return the read-only ``VisibilityWindow`` class, which
+has the same attributes.
+
+.. py:class:: VisibilityWindowResult
+              VisibilityWindow
 
    **Attributes:**
 

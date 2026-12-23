@@ -10,7 +10,19 @@ class DummyRustResult:
         base: datetime = datetime(2024, 1, 1, 0, 0, 0)
         self.timestamp: list[datetime] = [base, base + timedelta(seconds=1)]
         self.constraint_array: list[bool] = [True, False]
-        self.visibility: list[str] = ["window"]
+        self.visibility: list[object] = [
+            type(
+                "VisibilityWindow",
+                (),
+                {
+                    "start_time": base,
+                    "end_time": base + timedelta(seconds=1),
+                    "duration_seconds": 1.0,
+                    "start_cause": None,
+                    "end_cause": ["sun"],
+                },
+            )()
+        ]
         self.all_satisfied: bool = False
         self.constraint_name: str = "DummyConstraint"
         self._in_constraint_calls: list[datetime] = []
