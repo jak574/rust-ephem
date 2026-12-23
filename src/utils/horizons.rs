@@ -61,27 +61,7 @@ pub fn query_horizons_body(times: &[DateTime<Utc>], body_id: i32) -> Result<Arra
     }
 
     let command = horizons_command(body_id)?;
-    let start_time = times[0];
-    let end_time = times[times.len() - 1];
-
-    // Query Horizons API for GCRS vectors (observer = Earth = 399)
-    // Format timestamps for Horizons: YYYY-MM-DD (date only to avoid URL encoding issues with spaces)
-    let start_str = format!(
-        "{}-{:02}-{:02}",
-        start_time.year(),
-        start_time.month(),
-        start_time.day()
-    );
-
-    // Add one day to end_time to ensure we get data even when start/end are the same day
-    // Horizons needs different start/end dates to return ephemeris data
-    let end_plus_day = end_time + chrono::Duration::days(1);
-    let end_str = format!(
-        "{}-{:02}-{:02}",
-        end_plus_day.year(),
-        end_plus_day.month(),
-        end_plus_day.day()
-    );
+    let (start_str, end_str) = query_span(times);
 
     // Step size in minutes - use 1 minute steps for good coverage
     let step_minutes = 1;
@@ -115,6 +95,33 @@ pub fn query_horizons_body(times: &[DateTime<Utc>], body_id: i32) -> Result<Arra
 
     // Parse the response
     parse_horizons_csv_response(&body, times)
+}
+
+/// Start and stop dates of the Horizons query covering `times`, which may be
+/// in any order.
+fn query_span(times: &[DateTime<Utc>]) -> (String, String) {
+    let start_time = times.iter().min().expect("times is not empty");
+    let end_time = times.iter().max().expect("times is not empty");
+
+    // Query Horizons API for GCRS vectors (observer = Earth = 399)
+    // Format timestamps for Horizons: YYYY-MM-DD (date only to avoid URL encoding issues with spaces)
+    let start_str = format!(
+        "{}-{:02}-{:02}",
+        start_time.year(),
+        start_time.month(),
+        start_time.day()
+    );
+
+    // Add one day to end_time to ensure we get data even when start/end are the same day
+    // Horizons needs different start/end dates to return ephemeris data
+    let end_plus_day = *end_time + chrono::Duration::days(1);
+    let end_str = format!(
+        "{}-{:02}-{:02}",
+        end_plus_day.year(),
+        end_plus_day.month(),
+        end_plus_day.day()
+    );
+    (start_str, end_str)
 }
 
 /// Parse Horizons CSV response and interpolate to requested times
@@ -389,6 +396,43 @@ mod tests {
             first_positions.push(vectors[[0, 0]]);
         }
         assert!((first_positions[0] - first_positions[1]).abs() > 1e6);
+    }
+
+    #[test]
+    fn test_query_span_covers_times_in_any_order() {
+        let day = |d| Utc.with_ymd_and_hms(2024, 1, d, 12, 0, 0).unwrap();
+        let expected = ("2024-01-03".to_string(), "2024-01-10".to_string());
+        assert_eq!(query_span(&[day(3), day(5), day(9)]), expected);
+        assert_eq!(query_span(&[day(9), day(3), day(5), day(9)]), expected);
+    }
+
+    #[test]
+    fn test_recorded_response_gives_one_row_per_time_in_the_order_given() {
+        let response = include_str!("../../tests/fixtures/horizons_asteroid.txt");
+        // The recorded samples are on TDB minutes; ask between them.
+        let first = parse_horizons_datetime("2462196.500000000").unwrap();
+        let at = |seconds| first + Duration::seconds(seconds);
+        let sorted = [at(10), at(50), at(100)];
+        let expected = parse_horizons_csv_response(response, &sorted).unwrap();
+        let shuffled = [at(100), at(10), at(100), at(50)];
+        let rows = parse_horizons_csv_response(response, &shuffled).unwrap();
+        assert_eq!(rows.nrows(), 4);
+        for (row, source) in [2, 0, 2, 1].into_iter().enumerate() {
+            assert_eq!(rows.row(row), expected.row(source));
+        }
+        assert!(expected[[0, 0]] != expected[[1, 0]] && expected[[1, 0]] != expected[[2, 0]]);
+    }
+
+    #[test]
+    #[ignore] // Ignore by default since it requires network access
+    fn test_query_horizons_times_in_any_order() {
+        let day = |d| Utc.with_ymd_and_hms(2024, 1, d, 6, 0, 30).unwrap();
+        let sorted = query_horizons_body(&[day(1), day(2), day(3)], 499).unwrap();
+        let shuffled = query_horizons_body(&[day(3), day(1), day(3), day(2)], 499).unwrap();
+        for (row, source) in [2, 0, 2, 1].into_iter().enumerate() {
+            assert_eq!(shuffled.row(row), sorted.row(source));
+        }
+        assert!((sorted[[2, 0]] - sorted[[0, 0]]).abs() > 1e5);
     }
 
     #[test]
