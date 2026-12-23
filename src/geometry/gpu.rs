@@ -2,8 +2,8 @@
 //! compile time so the device only evaluates the requested transformation.
 use super::{Mounting, Operation, Scalar};
 use crate::constraints::gpu::cube;
+use cubecl::bytes::Bytes;
 use cubecl::prelude::*;
-use cubecl::{bytes::Bytes, future::reader::read_sync};
 use rayon::prelude::*;
 
 // One count and up to 4096 tile-local indices, read with the results. If
@@ -212,78 +212,71 @@ pub(super) fn compute<T: Scalar + bytemuck::Pod, const N: usize, const M: usize>
     let capacity =
         (width as usize * client.properties().hardware.max_cube_count.0 as usize).min(1 << 18);
     let mut values = Vec::with_capacity(rows.len());
-    let rotation = mounting
-        .map(|axes| cube::storage(&client, axes.map(|v| v.map(|x| x as f32)).as_flattened()));
+    let rotation = mounting.map(|axes| {
+        cube::upload(
+            &client,
+            axes.into_iter().flatten().map(|x| x as f32).collect(),
+        )
+    });
     // Keep the original batch available for sparse corrections. Float32
     // tiles can share that same allocation with the CubeCL upload.
     let source = Bytes::from_elems(rows.into_flattened()).shared();
     let rows = bytemuck::cast_slice::<_, T>(&source).as_chunks::<N>().0;
-    let mut reads = rows
-        .chunks(capacity)
-        .enumerate()
-        .map(|(index, tile)| {
-            let data = if size_of::<T>() == size_of::<f32>() {
-                let start = index * capacity * size_of::<[T; N]>();
-                source
-                    .view(start, start + size_of_val(tile))
-                    .expect("valid shared tile")
-            } else {
-                // Transfer ownership of the narrowed allocation to CubeCL.
-                Bytes::from_elems(
-                    tile.as_flattened()
-                        .iter()
-                        .map(|&x| x.into() as f32)
-                        .collect(),
-                )
-            };
-            let input = client.create(data);
-            // Other specializations compile out the mounting reads.
-            let matrix = rotation.as_ref().unwrap_or(&input).clone();
-            let matrix_len = if rotation.is_some() {
-                6
-            } else {
-                tile.len() * N
-            };
-            let len = tile.len() * M;
-            let output = client.empty(len * size_of::<f32>());
-            let words = tile.len().min(INDEX_CAPACITY) + 1;
-            let corrections = client.create(Bytes::from_elems(vec![0u32; words]));
-            // The buffers contain the indicated number of contiguous f32s or u32s.
-            geometry::launch(
-                &client,
-                CubeCount::Static(tile.len().div_ceil(width as usize) as u32, 1, 1),
-                CubeDim::new_1d(width),
-                unsafe { BufferArg::from_raw_parts(input, tile.len() * N) },
-                unsafe { BufferArg::from_raw_parts(matrix, matrix_len) },
-                unsafe { BufferArg::from_raw_parts(output.clone(), len) },
-                unsafe { BufferArg::from_raw_parts(corrections.clone(), words) },
-                op as usize,
-                N,
-                M,
-            );
-            (tile, client.read_async(vec![output, corrections]))
-        })
-        .peekable();
-    while let Some((tile, read)) = reads.next() {
-        // Submit one tile ahead. Keep at most two readbacks in flight and
-        // consume them in order, including tiles that need full CPU fallback.
-        reads.peek();
-        let buffers =
-            read_sync(read).map_err(|e| format!("CubeCL geometry readback failed: {e}"))?;
-        let indices: &[u32] = bytemuck::cast_slice(&buffers[1]);
+    let jobs = rows.chunks(capacity).enumerate().map(|(index, tile)| {
+        let data = if size_of::<T>() == size_of::<f32>() {
+            let start = index * capacity * size_of::<[T; N]>();
+            cube::shared_tile(&source, start, size_of_val(tile))
+        } else {
+            // Transfer ownership of the narrowed allocation to CubeCL.
+            Bytes::from_elems(
+                tile.as_flattened()
+                    .iter()
+                    .map(|&x| x.into() as f32)
+                    .collect(),
+            )
+        };
+        let input = client.create(data);
+        // Other specializations compile out the mounting reads.
+        let matrix = rotation.as_ref().unwrap_or(&input).clone();
+        let matrix_len = if rotation.is_some() {
+            6
+        } else {
+            tile.len() * N
+        };
+        let len = tile.len() * M;
+        let output = client.empty(len * size_of::<f32>());
+        let words = tile.len().min(INDEX_CAPACITY) + 1;
+        let corrections = client.create(Bytes::from_elems(vec![0u32; words]));
+        // The buffers contain the indicated number of contiguous f32s or u32s.
+        geometry::launch(
+            &client,
+            CubeCount::Static(tile.len().div_ceil(width as usize) as u32, 1, 1),
+            CubeDim::new_1d(width),
+            unsafe { BufferArg::from_raw_parts(input, tile.len() * N) },
+            unsafe { BufferArg::from_raw_parts(matrix, matrix_len) },
+            unsafe { BufferArg::from_raw_parts(output.clone(), len) },
+            unsafe { BufferArg::from_raw_parts(corrections.clone(), words) },
+            op as usize,
+            N,
+            M,
+        );
+        (tile, [output, corrections])
+    });
+    cube::read_tiles(&client, jobs, |tile, [output, corrections]| {
+        let indices: &[u32] = bytemuck::cast_slice(&corrections);
         let count = indices[0] as usize;
         if count >= indices.len() {
             values.par_extend(tile.par_iter().copied().map(cpu));
-            continue;
+            return;
         }
 
         // Store the output in one sequential pass, touching the original
         // inputs only at the indices reported by the kernel.
         let start = values.len();
         if size_of::<T>() == size_of::<f32>() {
-            values.extend_from_slice(bytemuck::cast_slice::<_, T>(&buffers[0]).as_chunks::<M>().0);
+            values.extend_from_slice(bytemuck::cast_slice::<_, T>(&output).as_chunks::<M>().0);
         } else {
-            let results: &[f32] = bytemuck::cast_slice(&buffers[0]);
+            let results: &[f32] = bytemuck::cast_slice(&output);
             values.extend(
                 results
                     .as_chunks::<M>()
@@ -296,6 +289,6 @@ pub(super) fn compute<T: Scalar + bytemuck::Pod, const N: usize, const M: usize>
             let row = index as usize;
             values[start + row] = cpu(tile[row]);
         }
-    }
+    })?;
     Ok(values)
 }
