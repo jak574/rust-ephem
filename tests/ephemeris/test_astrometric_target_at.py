@@ -369,6 +369,71 @@ def test_apparent_with_motion_is_apparent_of_the_astrometric_place(
     )
 
 
+def test_time_range_without_parallax(ground: rust_ephem.GroundEphemeris) -> None:
+    with pytest.raises(ValueError, match="outside ephemeris range"):
+        ground.astrometric_target_at(
+            10.0,
+            5.0,
+            [begin_of(2046), begin_of(2047)],
+            epoch=EPOCH,
+            pm_dec_mas_yr=100.0,
+        )
+
+
+@pytest.mark.parametrize("parallax", [1.0, 1e-5])
+def test_excessive_space_velocity(
+    ground: rust_ephem.GroundEphemeris, parallax: float
+) -> None:
+    # SOFA can also raise its small-parallax flag on the same row.
+    with pytest.raises(ValueError, match="target 1.*velocity"):
+        ground.astrometric_target_at(
+            10.0,
+            5.0,
+            begin_of(2046),
+            epoch=EPOCH,
+            pm_dec_mas_yr=100.0,
+            parallax_mas=parallax,
+            radial_velocity_km_s=[20.0, 200_000.0],
+        )
+
+
+def test_velocity_correction_does_not_converge(
+    ground: rust_ephem.GroundEphemeris,
+) -> None:
+    # One revolution per year at this distance gives a transverse speed just
+    # below 0.5c and exhausts SOFA's velocity correction iterations (status 4).
+    with pytest.raises(ValueError, match="target 0.*did not converge"):
+        ground.astrometric_target_at(
+            0.0,
+            0.0,
+            begin_of(2046),
+            epoch=EPOCH,
+            pm_dec_mas_yr=360.0 * 3_600_000,
+            parallax_mas=41_000.0,
+        )
+
+
+def test_ra_wrap_with_and_without_motion(ground: rust_ephem.GroundEphemeris) -> None:
+    ra, _ = ground.astrometric_target_at(
+        [-10.0, -10.0, 720.0, -1e-15],
+        5.0,
+        begin_of(2046),
+        epoch=EPOCH,
+        pm_dec_mas_yr=[0.0, 100.0, 0.0, 0.0],
+    )
+    assert np.all((ra >= 0.0) & (ra < 360.0))
+    np.testing.assert_allclose(ra, [350.0, 350.0, 0.0, 0.0], rtol=0, atol=1e-12)
+
+
+def test_empty_catalogue(ground: rust_ephem.GroundEphemeris) -> None:
+    ra, dec = ground.astrometric_target_at([], [], [], epoch=EPOCH)
+    assert ra.shape == dec.shape == (0,)
+    assert ground.apparent_target_at([], [], [], epoch=EPOCH).shape == (0, 3)
+    assert ground.apparent_target_at([], [], []).shape == (0, 3)
+    with pytest.raises(ValueError, match="pm_dec_mas_yr has 2 entries"):
+        ground.astrometric_target_at([], [], [], epoch=EPOCH, pm_dec_mas_yr=[1.0, 2.0])
+
+
 def test_invalid_requests(ground: rust_ephem.GroundEphemeris) -> None:
     times = times_of(2046)
     for name in (

@@ -1764,8 +1764,9 @@ class TLEEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
 
     def astrometric_target_at(
@@ -1823,8 +1824,9 @@ class TLEEphemeris(Ephemeris):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
 
     @property
@@ -2538,8 +2540,9 @@ class SPICEEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
 
     def astrometric_target_at(
@@ -2597,8 +2600,9 @@ class SPICEEphemeris(Ephemeris):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
 
     @property
@@ -3219,8 +3223,9 @@ class OEMEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
 
     def astrometric_target_at(
@@ -3278,8 +3283,9 @@ class OEMEphemeris(Ephemeris):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
 
     @property
@@ -3965,8 +3971,9 @@ class FileEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
 
     def astrometric_target_at(
@@ -4024,8 +4031,9 @@ class FileEphemeris(Ephemeris):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
 
     @property
@@ -4840,8 +4848,9 @@ class GroundEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
 
     def astrometric_target_at(
@@ -4899,8 +4908,9 @@ class GroundEphemeris(Ephemeris):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
 
     @property

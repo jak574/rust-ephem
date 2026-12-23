@@ -235,8 +235,9 @@ class Ephemeris(abc.ABC):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, a motion is given without ``epoch``, or no planetary
-                kernel covers the times.
+                90, a motion is given without ``epoch``, SOFA rejects the
+                velocity or fails to converge, or no planetary kernel
+                covers the times.
         """
         ...
 
@@ -296,8 +297,9 @@ class Ephemeris(abc.ABC):
         Raises:
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a value is
-                not finite or a declination is outside -90 to 90, or a
-                parallax is given and no planetary kernel covers the times.
+                not finite, a declination is outside -90 to 90, SOFA rejects
+                the velocity or fails to converge, or a parallax is given
+                and no planetary kernel covers the times.
         """
         ...
 
