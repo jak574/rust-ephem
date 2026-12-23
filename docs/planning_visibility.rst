@@ -677,6 +677,36 @@ For custom target paths (non-solar system objects), provide explicit RA/Dec arra
 
     print(f"Visibility windows: {len(result.visibility)}")
 
+Spacecraft Roll Along the Track
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Roll is handled as in ``evaluate_elementwise()``. When no roll is given and the
+constraint is roll-dependent (a ``SolarRollConstraint``, a boresight offset with
+non-zero pitch or yaw, or a polygon field of view), each sample sweeps
+``n_roll_samples`` rolls (default 360) and is violated only if it is violated
+at **every** roll. Pass ``target_roll`` to hold one roll over the whole track,
+or ``target_rolls`` to give each sample its own; ``None`` entries are swept.
+The two cannot be combined.
+
+.. code-block:: python
+
+    constraint = SolarRollConstraint(tolerance_deg=30) | SunConstraint(
+        min_angle=45
+    ).boresight_offset(pitch_deg=20)
+
+    # Visible wherever some roll clears the constraint
+    free = constraint.evaluate_moving_body(ephem, body="Mars")
+
+    # One roll for the whole track
+    held = constraint.evaluate_moving_body(ephem, body="Mars", target_roll=15.0)
+
+    # One roll per sample: per ephemeris timestamp for a body,
+    # per element of target_ras/target_decs for a supplied track
+    rolls = np.linspace(0.0, 30.0, len(ephem.timestamp))
+    planned = constraint.evaluate_moving_body(
+        ephem, body="Mars", target_rolls=list(rolls)
+    )
+
 Asteroid Close Approach Monitoring
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

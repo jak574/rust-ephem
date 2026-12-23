@@ -617,9 +617,10 @@ Classes
       - Requirement: exactly one of ``time`` or ``index`` must be provided
       - Semantics: constraints are violated when ``True``; this method integrates visible sky where constraint is ``False``
 
-    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
+    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
 
       - Provide either explicit ``target_ras``/``target_decs`` (optionally with ``times``), or a ``body`` name/NAIF ID to look up via SPICE (or JPL Horizons if ``use_horizons=True``)
+      - ``target_rolls`` — Spacecraft roll (degrees) of each sample of the track. ``None`` entries (or ``target_rolls=None``) sweep ``n_roll_samples`` rolls for roll-dependent constraints, as in ``evaluate_elementwise``: such a sample is violated only if it is violated at every roll.
       - Returns: ``MovingBodyResult`` object
 
     * ``to_json()`` — Get constraint configuration as JSON string

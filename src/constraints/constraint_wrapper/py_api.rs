@@ -37,7 +37,7 @@ use super::field_of_regard::DEFAULT_N_ROLL_SAMPLES;
 use super::json_parser::parse_constraint_json;
 use super::json_to_py::json_to_pyobject;
 use super::roll_range::run_roll_sweep;
-use crate::constraints::elementwise::ElementwiseResult;
+use crate::constraints::elementwise::{evaluate_elements, ElementwiseResult};
 use crate::constraints::grid::{GridEvaluation, GridResult};
 #[path = "py_api_helpers.rs"]
 mod py_api_helpers;
@@ -2417,6 +2417,11 @@ impl PyConstraint {
     ///     body (str, optional): Body identifier (NAIF ID or name like "Jupiter", "90004910")
     ///     use_horizons (bool): If True, query JPL Horizons for body positions (default: False)
     ///     spice_kernel (str, optional): SPICE kernel specification for body lookup
+    ///     target_rolls (list[float | None], optional): Spacecraft roll in degrees of
+    ///         each sample of the track; ``None`` entries (or ``target_rolls=None``)
+    ///         sweep ``n_roll_samples`` rolls for roll-dependent constraints, exactly
+    ///         as ``evaluate_elementwise``.
+    ///     n_roll_samples (int, optional): Roll angles swept in the free-roll case.
     ///
     /// Returns:
     ///     MovingBodyResult: Result object containing:
@@ -2435,7 +2440,7 @@ impl PyConstraint {
     ///     >>> # Using explicit coordinates for a comet
     ///     >>> result = constraint.evaluate_moving_body(ephem, target_ras=ras, target_decs=decs)
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES))]
     fn evaluate_moving_body(
         &self,
         py: Python,
@@ -2447,7 +2452,10 @@ impl PyConstraint {
         use_horizons: bool,
         spice_kernel: Option<&str>,
         apparent: bool,
+        target_rolls: Option<Vec<Option<f64>>>,
+        n_roll_samples: usize,
     ) -> PyResult<MovingBodyResult> {
+        Self::validate_n_roll_samples(n_roll_samples)?;
         let bound = ephemeris.bind(py);
         let all_times = self.with_ephemeris(bound, |ephem| ephem.get_times())?;
         let mut track_times = None;
@@ -2541,13 +2549,39 @@ impl PyConstraint {
                 "timestamps length must match target_ras/target_decs length",
             ));
         }
+        if let Some(rolls) = &target_rolls {
+            if rolls.len() != ras.len() {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "target_rolls must have one entry per sample of the track \
+                     (got {} rolls for {} samples)",
+                    rolls.len(),
+                    ras.len()
+                )));
+            }
+            rolls
+                .iter()
+                .flatten()
+                .try_for_each(|&roll| Self::validate_target_roll(roll))?;
+        }
+        // The roll semantics of `evaluate_elementwise`: a sample without a roll
+        // on a roll-dependent tree is violated only if it is at every roll.
+        let evaluate = |ephem: &dyn EphemerisBase, ras: &[f64], decs: &[f64], rows: &[usize]| {
+            evaluate_elements(
+                &*self.evaluator,
+                ephem,
+                ras,
+                decs,
+                rows,
+                target_rolls.as_deref(),
+                n_roll_samples,
+                true,
+            )
+        };
         let timestamps =
             track_times.unwrap_or_else(|| indices.iter().map(|&i| all_times[i]).collect());
         let evaluation = self.with_ephemeris(bound, |ephem| {
             if !apparent {
-                return self
-                    .evaluator
-                    .evaluate_diagonal(ephem, &ras, &decs, Some(&indices));
+                return evaluate(ephem, &ras, &decs, &indices);
             }
             // One apparent row per distinct sample; a supplied track is taken
             // to its proper direction for the observer state of its own row.
@@ -2560,17 +2594,14 @@ impl PyConstraint {
                 .map(|row| rows.binary_search(row).unwrap_or_else(|i| i))
                 .collect();
             if apparent_body {
-                return self
-                    .evaluator
-                    .evaluate_diagonal(&view, &ras, &decs, Some(&local));
+                return evaluate(&view, &ras, &decs, &local);
             }
             let (proper_ras, proper_decs): (Vec<f64>, Vec<f64>) = local
                 .iter()
                 .enumerate()
                 .map(|(i, &row)| aberrations[row].apply_radec_deg(ras[i], decs[i]))
                 .unzip();
-            self.evaluator
-                .evaluate_diagonal(&view, &proper_ras, &proper_decs, Some(&local))
+            evaluate(&view, &proper_ras, &proper_decs, &local)
         })?;
         let violations = track_violations(
             &timestamps,

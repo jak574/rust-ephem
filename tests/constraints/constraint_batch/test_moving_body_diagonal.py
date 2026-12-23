@@ -87,13 +87,16 @@ def test_moving_body_matches_cartesian_diagonal(
     ground_ephem_5h: GroundEphemeris, name: str, backend_kind: str
 ) -> None:
     constraint = moving_constraints()[name]
-    reference = Constraint.from_json(constraint.model_dump_json())
-    backend: Any = constraint if backend_kind == "python" else reference
+    # Each backend is its own reference: only the Python one sweeps the roll
+    # of a boresight offset when none is given.
+    backend: Any = constraint
+    if backend_kind == "rust":
+        backend = Constraint.from_json(constraint.model_dump_json())
     n = len(ground_ephem_5h.timestamp)
     ras = np.linspace(0, 300, n).tolist()
     decs = np.linspace(-60, 60, n).tolist()
-    expected_mask = np.diag(reference.in_constraint_batch(ground_ephem_5h, ras, decs))
-    reference_results = reference.evaluate_batch(ground_ephem_5h, ras, decs)
+    expected_mask = np.diag(backend.in_constraint_batch(ground_ephem_5h, ras, decs))
+    reference_results = backend.evaluate_batch(ground_ephem_5h, ras, decs)
     actual = backend.evaluate_moving_body(
         ground_ephem_5h, target_ras=ras, target_decs=decs
     )
@@ -125,7 +128,7 @@ def test_selected_timestamps_use_matching_ephemeris_rows(
     ground_ephem_5h: GroundEphemeris, name: str
 ) -> None:
     constraint = moving_constraints()[name]
-    reference = Constraint.from_json(constraint.model_dump_json())
+    reference = constraint
     indices = [5, 1, 5]
     times = [ground_ephem_5h.timestamp[i] for i in indices]
     ras, decs = [30.0, 90.0, 180.0], [10.0, -40.0, 50.0]
@@ -236,16 +239,15 @@ def test_value_namespaces_match_with_valueless_duplicate_children(
 @pytest.mark.parametrize("name", ["coast", "sun_offset", "moon_phase"])
 def test_spacecraft_track_matches_batch(tle_ephemeris: TLEEphemeris, name: str) -> None:
     constraint = moving_constraints()[name]
-    reference = Constraint.from_json(constraint.model_dump_json())
     indices = [0, 2, 5, 11]
     ras, decs = [30.0, 90.0, 180.0, 310.0], [10.0, -40.0, 50.0, 0.0]
     times = [tle_ephemeris.timestamp[i] for i in indices]
     actual = constraint.evaluate_moving_body(tle_ephemeris, ras, decs, times=times)
     expected = np.diag(
-        reference.in_constraint_batch(tle_ephemeris, ras, decs, indices=indices)
+        constraint.in_constraint_batch(tle_ephemeris, ras, decs, indices=indices)
     )
     np.testing.assert_array_equal(actual.constraint_array, expected)
-    rows = reference.evaluate_batch(tle_ephemeris, ras, decs, indices=indices)
+    rows = constraint.evaluate_batch(tle_ephemeris, ras, decs, indices=indices)
     for key in actual.constraint_values:
         np.testing.assert_allclose(
             actual.constraint_values[key],

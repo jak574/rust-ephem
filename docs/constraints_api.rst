@@ -3816,6 +3816,10 @@ Time window when the observation target is not constrained (visible).
 
    * ``target_ras``/``target_decs`` must have the same length as ephemeris timestamps.
    * When ``body`` is set, timestamps come from the ephemeris.
+   * Roll follows ``evaluate_elementwise()``: with no roll, a roll-dependent constraint sweeps
+     ``n_roll_samples`` rolls at each sample, which is violated only if it is violated at every roll.
+     ``target_roll`` holds one roll over the whole track; ``target_rolls`` gives one roll per sample
+     (per ephemeris timestamp with ``body``), ``None`` entries being swept.
    * Body positions use the planetary ephemeris kernel (default ``de440s.bsp``). To override for a specific
      body lookup, call ``ephemeris.get_body(body, spice_kernel="path_or_url", use_horizons=True)`` (local file or URL). Downloads
      are cached under ``~/.cache/rust_ephem``; reuse the cached path to avoid re-fetching.
