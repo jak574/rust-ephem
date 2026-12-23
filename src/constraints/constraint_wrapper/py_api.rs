@@ -2026,22 +2026,10 @@ impl PyConstraint {
                     .collect::<Vec<_>>()
             }),
             |row| {
-                let mut windows: Vec<i64> = Vec::new();
-                let mut start = None;
-                for (index, &violated) in row.iter().enumerate() {
-                    match (violated, start) {
-                        (false, None) => start = Some(index),
-                        (true, Some(first)) => {
-                            windows.extend([first as i64, index as i64 - 1]);
-                            start = None;
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(first) = start {
-                    windows.extend([first as i64, row.len() as i64 - 1]);
-                }
-                windows
+                visible_runs(row)
+                    .into_iter()
+                    .flat_map(|(first, last)| [first as i64, last as i64])
+                    .collect::<Vec<i64>>()
             },
             |windows| {
                 counts.push((windows.len() / 2) as i64);

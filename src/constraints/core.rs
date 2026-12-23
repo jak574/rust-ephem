@@ -96,6 +96,42 @@ fn start_cause_at(
     }
 }
 
+/// First and last index of each run of visible (not violated) samples. A run of
+/// one sample is a window too.
+pub(crate) fn visible_runs(violated: &[bool]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (index, &is_violated) in violated.iter().enumerate() {
+        match (is_violated, start) {
+            (false, None) => start = Some(index),
+            (true, Some(first)) => {
+                runs.push((first, index - 1));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(first) = start {
+        runs.push((first, violated.len() - 1));
+    }
+    runs
+}
+
+/// `end_cause` for a window ending at `end_idx`: the leaves that flipped between
+/// the window's last sample and the following one, or `None` at the very end of
+/// the evaluated range.
+fn end_cause_at(
+    component_violated: &HashMap<String, Vec<bool>>,
+    end_idx: usize,
+    n_times: usize,
+) -> Option<Vec<String>> {
+    if end_idx + 1 == n_times {
+        None
+    } else {
+        flipped_causes(component_violated, end_idx, end_idx + 1)
+    }
+}
+
 /// Result of constraint evaluation
 ///
 /// Contains information about when and where a constraint is violated.
@@ -504,54 +540,18 @@ impl ConstraintResult {
     /// Property: array of visibility windows when target is not constrained
     #[getter]
     fn visibility(&self, py: Python) -> PyResult<Vec<VisibilityWindow>> {
-        if self.times.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut windows = Vec::new();
-        let mut current_window_start: Option<usize> = None;
-
-        // Get cached violation mask for each time (True == violated)
-        let violated_vec = self._get_constraint_vec();
-
-        for (i, &is_violated) in violated_vec.iter().enumerate() {
-            let is_satisfied = !is_violated;
-            if is_satisfied {
-                // Constraint is satisfied (target is visible)
-                if current_window_start.is_none() {
-                    current_window_start = Some(i);
-                }
-            } else {
-                // Constraint is violated (target not visible)
-                if let Some(start_idx) = current_window_start {
-                    // Only add window if it's non-zero length
-                    if i - 1 != start_idx {
-                        let start_cause = start_cause_at(&self.component_violated, start_idx);
-                        let end_cause = flipped_causes(&self.component_violated, i - 1, i);
-                        windows.push(VisibilityWindow {
-                            start_time: utc_to_python_datetime(py, &self.times[start_idx])?,
-                            end_time: utc_to_python_datetime(py, &self.times[i - 1])?,
-                            start_cause,
-                            end_cause,
-                        });
-                    }
-                    current_window_start = None;
-                }
-            }
-        }
-
-        // Close any open visibility window at the end
-        if let Some(start_idx) = current_window_start {
-            let start_cause = start_cause_at(&self.component_violated, start_idx);
-            windows.push(VisibilityWindow {
-                start_time: utc_to_python_datetime(py, &self.times[start_idx])?,
-                end_time: utc_to_python_datetime(py, &self.times[self.times.len() - 1])?,
-                start_cause,
-                end_cause: None,
-            });
-        }
-
-        Ok(windows)
+        // Runs of the cached violation mask (True == violated)
+        visible_runs(self._get_constraint_vec())
+            .into_iter()
+            .map(|(first, last)| {
+                Ok(VisibilityWindow {
+                    start_time: utc_to_python_datetime(py, &self.times[first])?,
+                    end_time: utc_to_python_datetime(py, &self.times[last])?,
+                    start_cause: start_cause_at(&self.component_violated, first),
+                    end_cause: end_cause_at(&self.component_violated, last, self.times.len()),
+                })
+            })
+            .collect()
     }
 }
 
@@ -740,45 +740,17 @@ impl MovingBodyResult {
     /// Property: array of visibility windows when target is not constrained
     #[getter]
     fn visibility(&self, py: Python) -> PyResult<Vec<VisibilityWindow>> {
-        if self.times.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut windows = Vec::new();
-        let mut current_window_start: Option<usize> = None;
-
-        for (i, &is_violated) in self.constraint_vec.iter().enumerate() {
-            let is_satisfied = !is_violated;
-            if is_satisfied {
-                if current_window_start.is_none() {
-                    current_window_start = Some(i);
-                }
-            } else if let Some(start_idx) = current_window_start {
-                if i - 1 != start_idx {
-                    let start_cause = start_cause_at(&self.component_violated, start_idx);
-                    let end_cause = flipped_causes(&self.component_violated, i - 1, i);
-                    windows.push(VisibilityWindow {
-                        start_time: utc_to_python_datetime(py, &self.times[start_idx])?,
-                        end_time: utc_to_python_datetime(py, &self.times[i - 1])?,
-                        start_cause,
-                        end_cause,
-                    });
-                }
-                current_window_start = None;
-            }
-        }
-
-        if let Some(start_idx) = current_window_start {
-            let start_cause = start_cause_at(&self.component_violated, start_idx);
-            windows.push(VisibilityWindow {
-                start_time: utc_to_python_datetime(py, &self.times[start_idx])?,
-                end_time: utc_to_python_datetime(py, &self.times[self.times.len() - 1])?,
-                start_cause,
-                end_cause: None,
-            });
-        }
-
-        Ok(windows)
+        visible_runs(&self.constraint_vec)
+            .into_iter()
+            .map(|(first, last)| {
+                Ok(VisibilityWindow {
+                    start_time: utc_to_python_datetime(py, &self.times[first])?,
+                    end_time: utc_to_python_datetime(py, &self.times[last])?,
+                    start_cause: start_cause_at(&self.component_violated, first),
+                    end_cause: end_cause_at(&self.component_violated, last, self.times.len()),
+                })
+            })
+            .collect()
     }
 }
 
@@ -1937,7 +1909,7 @@ macro_rules! extract_latlon_data {
 
 #[cfg(test)]
 mod tests {
-    use super::{flipped_causes, value_key_prefix};
+    use super::{flipped_causes, value_key_prefix, visible_runs};
     use std::collections::HashMap;
 
     #[test]
@@ -2051,6 +2023,20 @@ mod tests {
                 assert_eq!(result._get_constraint_vec(), &expected);
             }
         }
+    }
+
+    #[test]
+    fn visible_runs_keep_single_samples() {
+        let (v, x) = (false, true);
+        assert_eq!(visible_runs(&[]), vec![]);
+        assert_eq!(visible_runs(&[x]), vec![]);
+        assert_eq!(visible_runs(&[v]), vec![(0, 0)]);
+        assert_eq!(visible_runs(&[v, x]), vec![(0, 0)]);
+        assert_eq!(visible_runs(&[x, v, x]), vec![(1, 1)]);
+        assert_eq!(
+            visible_runs(&[v, x, v, v, x, v]),
+            vec![(0, 0), (2, 3), (5, 5)]
+        );
     }
 
     #[test]

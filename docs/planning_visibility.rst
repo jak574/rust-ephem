@@ -109,6 +109,10 @@ The ``ConstraintResult`` object contains:
    total_count = len(result.timestamp)
    print(f"Satisfied: {satisfied_count}/{total_count} timestamps")
 
+A visibility window runs from the first to the last of a run of consecutive
+visible samples. A single visible sample is a window too: its ``start_time``
+and ``end_time`` are equal and its ``duration_seconds`` is 0.
+
 
 Combining Constraints
 ---------------------

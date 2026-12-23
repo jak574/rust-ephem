@@ -2969,7 +2969,8 @@ All Pydantic constraint models inherit these methods:
    Find the visibility windows of each target: the runs of consecutive
    evaluated times at which it is not in-constraint, which are the runs of
    ``False`` in its row of :py:meth:`in_constraint_batch`. The mask is not
-   built.
+   built. A run of one time is a window whose first and last index are
+   equal.
 
    :returns: One int64 array per target, of shape ``(n_windows, 2)``: the index
       of the first and of the last time of each window, both inclusive, into
@@ -3714,6 +3715,11 @@ Time window when the observation target is not constrained (visible).
    - ``start_time`` (datetime): Start time of visibility window
    - ``end_time`` (datetime): End time of visibility window
    - ``duration_seconds`` (float): Duration of the window in seconds (computed property)
+
+   A window runs from the first to the last of a run of consecutive visible
+   samples. A single visible sample between two violated ones (or at either
+   end of the evaluated period) is a window too, with ``start_time ==
+   end_time`` and ``duration_seconds == 0``.
 
    **Example:**
 
