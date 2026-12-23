@@ -507,6 +507,14 @@ class BoresightOffsetConstraint(RustConstraintMixin):
     pitch_deg: float = 0.0
     yaw_deg: float = 0.0
     twist_deg: float = 0.0
+    @classmethod
+    def from_matrix(
+        cls,
+        constraint: ConstraintConfig,
+        matrix: npt.ArrayLike,
+        *,
+        roll_reference: RollReference = ...,
+    ) -> Self: ...
 
 class BrightStarConstraint(RustConstraintMixin):
     type: Literal["bright_star"] = "bright_star"
