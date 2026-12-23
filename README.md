@@ -128,8 +128,10 @@ set both `RUST_EPHEM_GPU=1` and `RUST_EPHEM_CUBECL_BACKEND=cpu`.
 The six sky direction and attitude helpers run in Rust. With
 `RUST_EPHEM_GPU=1`, they use CubeCL from 131,072 broadcast results per call.
 The kernels compute in single precision and return NumPy float64 arrays.
-Rust recomputes sensitive cases such as poles and very small separations in
-double precision. Leave GPU execution disabled for full double precision.
+Each kernel reports the row indices of sensitive cases such as poles and
+very small separations. Rust recomputes those rows in double precision.
+If more than 4,096 rows in a tile need correction, Rust recomputes the
+whole tile in parallel. Leave GPU execution disabled for full double precision.
 The single mounting matrix in `BoresightOffsetConstraint.from_matrix` always
 uses the Rust CPU implementation.
 

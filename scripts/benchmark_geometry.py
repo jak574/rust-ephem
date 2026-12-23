@@ -3,8 +3,10 @@
 Build a release extension, then run from the repository root, for example
 
     git show b8881da:rust_ephem/geometry.py > /tmp/numpy_geometry.py
-    python scripts/benchmark_geometry.py /tmp/numpy_geometry.py --gpu wgpu metal
+    python scripts/benchmark_geometry.py /tmp/numpy_geometry.py --backends cpu wgpu metal
 
+The native Rust CPU baseline always runs. The cpu backend runs the CubeCL
+kernels on the host and requires the cubecl-cpu feature.
 The reference file is executed as Python. Use a trusted copy. Warmed wall
 times include input handling, host/device transfers, and NumPy result creation.
 """
@@ -48,8 +50,8 @@ def benchmark(n: int, reference: dict[str, Any], options: argparse.Namespace) ->
     loops = max(1, 1000 // n)
     for name, inputs in cases.items():
         expected = np.asarray(reference[name](*inputs))
-        # Below the dispatch threshold a GPU request would time the CPU again.
-        for backend in ["numpy", "rust"] + (options.gpu if n >= 131_072 else []):
+        # Below the dispatch threshold CubeCL requests run native Rust.
+        for backend in ["numpy", "rust"] + (options.backends if n >= 131_072 else []):
             if backend in ("numpy", "rust"):
                 os.environ["RUST_EPHEM_GPU"] = "0"
             else:
@@ -91,7 +93,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument(
-        "--gpu", nargs="+", choices=["wgpu", "metal", "cuda", "hip"], default=[]
+        "--backends",
+        "--gpu",
+        nargs="+",
+        choices=["cpu", "wgpu", "metal", "cuda", "hip"],
+        default=[],
     )
     parser.add_argument(
         "--rows", nargs="+", type=int, default=[1, 4096, 131072, 1000000]
