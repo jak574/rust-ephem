@@ -75,7 +75,11 @@ def test_visibility_is_serialized(results: list[ConstraintResult]) -> None:
     assert result.model_dump()["visibility"] == [w.model_dump() for w in windows]
     dumped = json.loads(result.model_dump_json())["visibility"]
     assert [
-        (datetime.fromisoformat(w["start_time"]), datetime.fromisoformat(w["end_time"]))
+        # Python 3.10 cannot parse the "Z" suffix.
+        tuple(
+            datetime.fromisoformat(w[key].replace("Z", "+00:00"))
+            for key in ("start_time", "end_time")
+        )
         for w in dumped
     ] == [(w.start_time, w.end_time) for w in windows]
     assert [
