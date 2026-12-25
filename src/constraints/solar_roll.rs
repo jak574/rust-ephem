@@ -205,9 +205,12 @@ fn optimum_at(
     };
     let sun = data.sun_gcrs.as_ref().ok_or_else(|| missing("Sun"))?;
     let observer = data.gcrs.as_ref().ok_or_else(|| missing("GCRS"))?;
+    // The same panel is mounted on every row of the observation.
+    let panel_angle = f64::atan2(panel_normal[2], panel_normal[1]);
     Ok(move |row, ra, dec| {
         let v = std::array::from_fn(|j| sun[[row, j]] - observer[[row, j]]);
-        solar_optimal_roll_deg(&radec_to_unit(ra, dec), &sun_unit(v), panel_normal)
+        let axes = north_referenced_axes(radec_to_unit(ra, dec));
+        optimal_roll_from_axes(axes, &sun_unit(v), panel_angle)
     })
 }
 
