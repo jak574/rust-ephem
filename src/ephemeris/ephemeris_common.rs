@@ -565,21 +565,13 @@ impl SpaceMotion {
     }
 }
 
-/// ICRS (RA, Dec) in degrees of the line from the observer to catalogue
-/// targets at arbitrary times: `EphemerisBase::get_astrometric_target_at`.
-/// Each of `ras`, `decs`, `times` and the lists of `motion` has one entry per
-/// row or a single entry used for every row. The caller checks the times and
-/// supplies the observer's geocentric states only for parallax.
-fn astrometric_targets_at(
-    geocentric: Option<&Array2<f64>>,
+/// Validate row-wise broadcasting of targets, times and optional space motion.
+fn paired_rows(
     ras: &[f64],
     decs: &[f64],
     times: &[DateTime<Utc>],
     motion: Option<&SpaceMotion>,
-) -> PyResult<(Vec<f64>, Vec<f64>)> {
-    use crate::utils::config::AU_TO_KM;
-    const MAS_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0 * 1000.0);
-
+) -> PyResult<usize> {
     let mut lengths = vec![
         (ras.len(), "ras"),
         (decs.len(), "decs"),
@@ -626,6 +618,25 @@ fn astrometric_targets_at(
             )));
         }
     }
+    Ok(n)
+}
+
+/// ICRS (RA, Dec) in degrees of the line from the observer to catalogue
+/// targets at arbitrary times: `EphemerisBase::get_astrometric_target_at`.
+/// Each of `ras`, `decs`, `times` and the lists of `motion` has one entry per
+/// row or a single entry used for every row. The caller checks the times and
+/// supplies the observer's geocentric states only for parallax.
+fn astrometric_targets_at(
+    geocentric: Option<&Array2<f64>>,
+    ras: &[f64],
+    decs: &[f64],
+    times: &[DateTime<Utc>],
+    motion: Option<&SpaceMotion>,
+) -> PyResult<(Vec<f64>, Vec<f64>)> {
+    use crate::utils::config::AU_TO_KM;
+    const MAS_TO_RAD: f64 = std::f64::consts::PI / (180.0 * 3600.0 * 1000.0);
+
+    let n = paired_rows(ras, decs, times, motion)?;
     if n == 0 {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -741,6 +752,79 @@ pub(crate) fn apparent_targets_at(
         }
     }
     Ok(out)
+}
+
+/// Solar-optimal spacecraft rolls (N, degrees in [0, 360)) of catalogue
+/// targets at arbitrary times, paired like `apparent_targets_at`: the roll a
+/// solar roll limit with this panel normal measures its tolerance from. With
+/// `apparent` the Sun and targets are placed as elementwise constraint
+/// evaluation places them.
+pub(crate) fn solar_optimal_roll_at(
+    source: &dyn EphemerisBase,
+    py: Python,
+    ras: &Bound<PyAny>,
+    decs: &Bound<PyAny>,
+    times: &Bound<PyAny>,
+    panel_normal: [f64; 3],
+    apparent: bool,
+) -> PyResult<Py<PyAny>> {
+    use crate::ephemeris::sampled_ephemeris::{locate_times, SampledEphemeris};
+    require_at_most_1d(times, "times")?;
+    let times = crate::utils::time_utils::python_datetimes_to_utc(times)?;
+    let (ras, decs) = (floats(ras, "ras")?, floats(decs, "decs")?);
+    let n = paired_rows(&ras, &decs, &times, None)?;
+    if panel_normal.iter().any(|v| !v.is_finite())
+        || crate::constraints::solar_roll::panel_is_axial(panel_normal)
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "panel_normal must be finite with a YZ projection longer than 1e-12",
+        ));
+    }
+    let source_times = source
+        .data()
+        .times
+        .as_deref()
+        .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("No times available"))?;
+    // One sampled row per distinct time, as elementwise evaluation samples.
+    let mut unique = times.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    let sampled = SampledEphemeris::new(source, &unique, &locate_times(source_times, &unique)?)?;
+    let pick = |values: &[f64], i: usize| values[i.min(values.len() - 1)];
+    let rows: Vec<usize> = (0..n)
+        .map(|i| {
+            unique
+                .binary_search(&times[i.min(times.len() - 1)])
+                .unwrap()
+        })
+        .collect();
+    let (mut ras, mut decs): (Vec<f64>, Vec<f64>) =
+        (0..n).map(|i| (pick(&ras, i), pick(&decs, i))).unzip();
+    let apparent_view;
+    let view: &dyn EphemerisBase = if apparent {
+        let all: Vec<usize> = (0..unique.len()).collect();
+        let (view, aberrations) = SampledEphemeris::apparent(&sampled, &all)?;
+        for i in 0..n {
+            (ras[i], decs[i]) = aberrations[rows[i]].apply_radec_deg(ras[i], decs[i]);
+        }
+        apparent_view = view;
+        &apparent_view
+    } else {
+        &sampled
+    };
+    let rolls = crate::constraints::solar_roll::solar_optimal_rolls(
+        view,
+        &ras,
+        &decs,
+        &rows,
+        panel_normal,
+    )?;
+    // `rem_euclid` rounds a tiny negative roll up to 360 itself.
+    let wrapped = rolls.into_iter().map(|roll| roll.rem_euclid(360.0) % 360.0);
+    Ok(Array1::from_iter(wrapped)
+        .into_pyarray(py)
+        .into_any()
+        .unbind())
 }
 
 /// Make sure Sun and Moon positions come from a planetary kernel when one is

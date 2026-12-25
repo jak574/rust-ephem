@@ -83,6 +83,11 @@ fn radec_to_unit(ra_deg: f64, dec_deg: f64) -> [f64; 3] {
 }
 
 #[inline]
+pub(crate) fn panel_is_axial([_, y, z]: [f64; 3]) -> bool {
+    (y * y + z * z).sqrt() <= NEAR_ZERO
+}
+
+#[inline]
 pub fn roll_is_unconstrained(
     target: &[f64; 3],
     sun_unit: &[f64; 3],
@@ -94,9 +99,7 @@ pub fn roll_is_unconstrained(
 
     // Also unconstrained if panel normal has no Y/Z component in body frame
     // (perpendicular to the Y-Z plane, so roll can't change illumination).
-    let panel_proj = (panel_normal[1] * panel_normal[1] + panel_normal[2] * panel_normal[2]).sqrt();
-
-    sun_along_boresight || panel_proj <= NEAR_ZERO
+    sun_along_boresight || panel_is_axial(panel_normal)
 }
 
 /// Roll-zero axes of the north-referenced body frame for boresight `x_axis`:
@@ -176,15 +179,61 @@ fn optimal_roll_from_axes(
 /// the observer to the Sun: body +Y toward the Sun, the solar-optimal roll of
 /// a +Y panel.
 pub fn nominal_roll_deg(boresight: [f64; 3], sun: [f64; 3]) -> f64 {
-    let scale = 1.0 / norm3(sun);
-    let sun_unit = [sun[0] * scale, sun[1] * scale, sun[2] * scale];
-    solar_optimal_roll_deg(&boresight, &sun_unit, default_panel_normal())
+    // Normalised as `SolarRollEvaluator::sun_units` does: the same roll to the bit.
+    let n = norm3(sun);
+    solar_optimal_roll_deg(&boresight, &sun.map(|x| x / n), default_panel_normal())
+}
+
+fn sun_unit(v: [f64; 3]) -> [f64; 3] {
+    let n = norm3(v);
+    if n < NEAR_ZERO {
+        [1.0, 0.0, 0.0]
+    } else {
+        v.map(|x| x / n)
+    }
+}
+
+/// Borrow the position arrays once. A missing offset needs neither a Sun
+/// direction nor a boresight, and repeated rows need no temporary arrays.
+fn optimum_at(
+    ephemeris: &dyn EphemerisBase,
+    panel_normal: [f64; 3],
+) -> PyResult<impl Fn(usize, f64, f64) -> f64 + '_> {
+    let data = ephemeris.data();
+    let missing = |what: &str| {
+        pyo3::exceptions::PyValueError::new_err(format!("No {what} positions available"))
+    };
+    let sun = data.sun_gcrs.as_ref().ok_or_else(|| missing("Sun"))?;
+    let observer = data.gcrs.as_ref().ok_or_else(|| missing("GCRS"))?;
+    // The same panel is mounted on every row of the observation.
+    let panel_angle = f64::atan2(panel_normal[2], panel_normal[1]);
+    Ok(move |row, ra, dec| {
+        let v = std::array::from_fn(|j| sun[[row, j]] - observer[[row, j]]);
+        let axes = north_referenced_axes(radec_to_unit(ra, dec));
+        optimal_roll_from_axes(axes, &sun_unit(v), panel_angle)
+    })
+}
+
+/// Solar-optimal spacecraft rolls (degrees) of paired elements: element `i`
+/// points at (`ras[i]`, `decs[i]`) at ephemeris row `rows[i]`. This is the
+/// roll a solar roll limit with this panel normal measures its tolerance from.
+pub fn solar_optimal_rolls(
+    ephemeris: &dyn EphemerisBase,
+    ras: &[f64],
+    decs: &[f64],
+    rows: &[usize],
+    panel_normal: [f64; 3],
+) -> PyResult<Vec<f64>> {
+    let optimum = optimum_at(ephemeris, panel_normal)?;
+    Ok(super::diagonal::each_element(rows.len(), |i| {
+        optimum(rows[i], ras[i], decs[i])
+    }))
 }
 
 /// Spacecraft rolls from offsets measured from the nominal roll: element `i`
 /// points at (`ras[i]`, `decs[i]`) at ephemeris row `rows[i]`, and
-/// `offsets[i]` degrees from its nominal roll (`nominal_roll_deg`). An element
-/// without an offset has no roll.
+/// `offsets[i]` degrees from its nominal roll (the solar-optimal roll of a +Y
+/// panel). An element without an offset has no roll.
 pub fn rolls_from_nominal(
     ephemeris: &dyn EphemerisBase,
     ras: &[f64],
@@ -192,24 +241,10 @@ pub fn rolls_from_nominal(
     rows: &[usize],
     offsets: &[Option<f64>],
 ) -> PyResult<Vec<Option<f64>>> {
-    let missing = |what: &str| {
-        pyo3::exceptions::PyValueError::new_err(format!("No {what} positions available"))
-    };
-    let data = ephemeris.data();
-    let observer = data.gcrs.as_ref().ok_or_else(|| missing("GCRS"))?;
-    let sun = data.sun_gcrs.as_ref().ok_or_else(|| missing("Sun"))?;
-    Ok(offsets
-        .iter()
-        .enumerate()
-        .map(|(i, offset)| {
-            offset.map(|offset| {
-                let row = rows[i];
-                let to_sun: [f64; 3] = std::array::from_fn(|k| sun[[row, k]] - observer[[row, k]]);
-                let boresight = crate::utils::vector_math::radec_to_unit_vector(ras[i], decs[i]);
-                nominal_roll_deg(boresight, to_sun) + offset
-            })
-        })
-        .collect())
+    let nominal = optimum_at(ephemeris, default_panel_normal())?;
+    Ok(super::diagonal::each_element(offsets.len(), |i| {
+        offsets[i].map(|offset| nominal(rows[i], ras[i], decs[i]) + offset)
+    }))
 }
 
 /// Shortest angular arc between two roll angles (result in [0, 180]).
@@ -230,12 +265,7 @@ impl SolarRollEvaluator {
         let obs = ephemeris.get_gcrs_positions_at_indices(indices)?;
         let unit = |i: usize| {
             let v = std::array::from_fn(|j| sun[[i, j]] - obs[[i, j]]);
-            let n = norm3(v);
-            if n < NEAR_ZERO {
-                [1.0, 0.0, 0.0]
-            } else {
-                v.map(|x| x / n)
-            }
+            sun_unit(v)
         };
         Ok((0..sun.nrows()).map(unit).collect())
     }
