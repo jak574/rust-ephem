@@ -45,6 +45,13 @@ def _pinned_star_count(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
     return star, 60.0, 5.0
 
 
+def _pinned_panel(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    solar = SolarRollConstraint(
+        tolerance_deg=15.0, roll_deg=45.0, panel_normal=(0.0, 0.0, 1.0)
+    )
+    return solar, 60.0, 5.0
+
+
 def _polygon_body(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
     moon = ephem.moon[index]
     constraint = BodyConstraint(body="Moon", fov_polygon=_WIDE_STRIP)
@@ -70,6 +77,7 @@ def _offset_polygon(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
 CASES: list[Callable[[rust_ephem.TLEEphemeris, int], Case]] = [
     _polygon_bright_star,
     _pinned_star_count,
+    _pinned_panel,
     _polygon_body,
     _solar_roll_or_polygon_bright_star,
     _offset_direction,
