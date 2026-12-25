@@ -740,7 +740,9 @@ pub(super) fn parse_constraint_json(
     value: &serde_json::Value,
 ) -> PyResult<Box<dyn ConstraintEvaluator>> {
     validate_statuses(value)?;
-    let spec: ConstraintSpec = serde_json::from_value(value.clone()).map_err(|e| {
+    // The name resolver still needs the decoded keys. Borrow the same tree
+    // here so star catalogues and sample arrays are not cloned with it.
+    let spec = ConstraintSpec::deserialize(value).map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("Invalid constraint JSON: {e}"))
     })?;
     spec.into_evaluator()
