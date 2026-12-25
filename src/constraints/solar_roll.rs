@@ -314,6 +314,10 @@ impl SolarRollEvaluator {
 }
 
 impl ConstraintEvaluator for SolarRollEvaluator {
+    fn paired_sweep_leaf(&self) -> bool {
+        self.is_roll_dependent()
+    }
+
     fn mask_diagonal(
         &self,
         ephemeris: &dyn EphemerisBase,
@@ -323,6 +327,30 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         rolls: Option<&[Option<f64>]>,
     ) -> PyResult<Option<Vec<bool>>> {
         let rows = super::diagonal::time_indices(ephemeris, ras, decs, indices)?;
+        // A roll range holds both the target and the time fixed. Its solar
+        // optimum is common to every trial, regardless of the sweep resolution.
+        if rows.len() > 1
+            && (1..rows.len()).all(|i| rows[i] == rows[0] && ras[i] == ras[0] && decs[i] == decs[0])
+        {
+            let target = radec_to_unit(ras[0], decs[0]);
+            let sun = Self::sun_units(ephemeris, Some(&rows[..1]))?[0];
+            if roll_is_unconstrained(&target, &sun, self.panel_normal) {
+                return Ok(Some(vec![false; rows.len()]));
+            }
+            let optimum = solar_optimal_roll_deg(&target, &sun, self.panel_normal);
+            return Ok(Some(
+                (0..rows.len())
+                    .map(|i| {
+                        rolls
+                            .and_then(|r| r[i])
+                            .or(self.roll_deg)
+                            .is_some_and(|roll| {
+                                circular_diff_deg(roll, optimum) > self.tolerance_deg
+                            })
+                    })
+                    .collect(),
+            ));
+        }
         let suns = Self::sun_units(ephemeris, None)?;
         Ok(Some(super::diagonal::each_element(rows.len(), |i| {
             rolls
@@ -385,15 +413,23 @@ impl ConstraintEvaluator for SolarRollEvaluator {
                 ));
             }
         }
-        Ok(Some(super::roll_sweep::PreparedRollEvaluator::new(
-            move |cells, roll| {
-                Ok(cells
-                    .iter()
-                    .map(|&(i, j)| {
-                        optimal[(i, j)]
-                            .is_some_and(|opt| circular_diff_deg(roll, opt) > self.tolerance_deg)
-                    })
-                    .collect())
+        Ok(Some(super::roll_sweep::PreparedRollEvaluator::batched(
+            move |cells, rolls| {
+                use super::roll_sweep::Rolls;
+                let violates = |cell, roll| {
+                    optimal[cell]
+                        .is_some_and(|opt| circular_diff_deg(roll, opt) > self.tolerance_deg)
+                };
+                Ok(match rolls {
+                    Rolls::Uniform(roll) => {
+                        cells.iter().map(|&cell| violates(cell, roll)).collect()
+                    }
+                    Rolls::Paired(angles) => cells
+                        .iter()
+                        .zip(angles)
+                        .map(|(&cell, &roll)| violates(cell, roll))
+                        .collect(),
+                })
             },
         )))
     }

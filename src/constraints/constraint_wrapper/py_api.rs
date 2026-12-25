@@ -2349,9 +2349,6 @@ impl PyConstraint {
         }
 
         let bound = ephemeris.bind(py);
-        let base_config: serde_json::Value = serde_json::from_str(&self.config_json)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
         let step = 360.0_f64 / n_roll_samples as f64;
         let mut rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
         let violated =
@@ -2365,6 +2362,16 @@ impl PyConstraint {
                         ))
                     }
                 };
+                // Neither the pointing nor the time changes across this range.
+                if self.evaluator.ignores_explicit_roll() {
+                    let mask = self.evaluator.in_constraint_batch(
+                        ephem_ref,
+                        &[target_ra],
+                        &[target_dec],
+                        Some(&[time_idx]),
+                    )?;
+                    return Ok(vec![mask[[0, 0]]; rolls.len()]);
+                }
                 // Insert the same extra candidates as the free-roll sweep. A
                 // narrow band can then be returned as a single satisfied angle.
                 let optima = self.evaluator.solar_optimal_sweep_rolls(
@@ -2400,6 +2407,8 @@ impl PyConstraint {
                     )?;
                     return Ok(mask.column(0).to_vec());
                 }
+                let base_config = serde_json::from_str(&self.config_json)
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
                 run_roll_sweep(
                     &base_config,
                     &vec![target_ra; rolls.len()],

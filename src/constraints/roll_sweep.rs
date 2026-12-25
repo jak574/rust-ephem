@@ -133,7 +133,10 @@ pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
             paired_leaf_mask(evaluator, ephemeris, ras, decs, indices, cells, rolls)?
         {
             let violated = column(mask);
-            let tag = super::core::value_key_prefix(&evaluator.name());
+            // Boresight wrappers pass through the leaf's cause tag.
+            let mut tags = evaluator.cause_tags();
+            debug_assert_eq!(tags.len(), 1);
+            let tag = tags.pop().expect("a paired sweep leaf has one cause");
             return Ok(super::core::BatchWithCauses {
                 named: std::collections::HashMap::from([(tag, violated.clone())]),
                 violated,
@@ -209,11 +212,16 @@ pub fn prepare_attributed_leaf<'a, T: ConstraintEvaluator + ?Sized>(
         let roll = match trial {
             Trial::Uniform(roll) => roll,
             Trial::Paired(cells, rolls) => {
+                // One call per contiguous run in the same prepared chunk.
+                // Keeping input order also handles sparse and repeated cells.
+                let chunk = |&(i, j): &RollCell| {
+                    (i * n_columns + if time_invariant { 0 } else { j }) / MAX_PREPARED_CELLS
+                };
                 let mut values = Vec::with_capacity(cells.len());
-                for (&(i, j), &roll) in cells.iter().zip(rolls) {
-                    let j = if time_invariant { 0 } else { j };
-                    let (_, _, prepared) = &chunks[(i * n_columns + j) / MAX_PREPARED_CELLS];
-                    values.push(prepared.evaluate(&[(i, j)], roll)?[0]);
+                for group in cells.chunk_by(|a, b| chunk(a) == chunk(b)) {
+                    let prepared = &chunks[chunk(&group[0])].2;
+                    let angles = &rolls[values.len()..values.len() + group.len()];
+                    values.extend(prepared.trial(group, Rolls::Paired(angles))?);
                 }
                 let violated = column(values);
                 return Ok(super::core::BatchWithCauses {
@@ -270,6 +278,7 @@ type RollEvaluation<'a> = dyn Fn(&[RollCell], Rolls<'_>) -> PyResult<Vec<bool>> 
 pub struct PreparedRollEvaluator<'a>(Box<RollEvaluation<'a>>);
 
 impl<'a> PreparedRollEvaluator<'a> {
+    #[cfg(test)]
     pub fn new(f: impl Fn(&[RollCell], f64) -> PyResult<Vec<bool>> + 'a) -> Self {
         Self::batched(move |cells, rolls| match rolls {
             Rolls::Uniform(roll) => f(cells, roll),
@@ -713,6 +722,15 @@ mod tests {
             let actual = prepared.evaluate(roll).unwrap();
             assert_eq!(actual.violated, expected.violated);
             assert_eq!(actual.named, expected.named);
+        }
+        // Cross the preparation boundary in both directions and revisit a
+        // cell at a different angle. Its own roll must travel with it.
+        let cells = [(0, 0), (5041, 3), (5041, 5), (5041, 12), (0, 0)];
+        let rolls = [0.0, 180.0, 15.0, 180.0, 180.0];
+        let paired = prepared.trial(Trial::Paired(&cells, &rolls)).unwrap();
+        for (k, (&cell, &roll)) in cells.iter().zip(&rolls).enumerate() {
+            let one = prepared.evaluate_cell(cell, roll).unwrap();
+            assert_eq!(paired.violated[[k, 0]], one.violated[[0, 0]]);
         }
         assert!(prepare_attributed_leaf(&*leaf, &eph, &[], &[], None, false)
             .unwrap()
