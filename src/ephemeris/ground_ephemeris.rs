@@ -558,6 +558,29 @@ impl GroundEphemeris {
         )
     }
 
+    /// Motion of a body on the sky relative to the fixed stars (arcsec/s),
+    /// on the ephemeris grid or at arbitrary time(s), geometric or apparent
+    #[pyo3(signature = (body, spice_kernel=None, use_horizons=false, *, times=None, apparent=false))]
+    fn get_body_rates(
+        &self,
+        py: Python,
+        body: &str,
+        spice_kernel: Option<String>,
+        use_horizons: bool,
+        times: Option<&Bound<PyAny>>,
+        apparent: bool,
+    ) -> PyResult<Py<crate::ephemeris::position_velocity::BodyRates>> {
+        <Self as EphemerisBase>::get_body_rates(
+            self,
+            py,
+            body,
+            spice_kernel.as_deref(),
+            use_horizons,
+            times,
+            apparent,
+        )
+    }
+
     /// Get a body in observer-centred GCRS. With apparent=True, apply reception
     /// light time, solar deflection, and observer aberration using SPICE.
     /// Apparent results contain positions only; the default is geometric.

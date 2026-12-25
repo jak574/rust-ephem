@@ -66,3 +66,54 @@ impl PositionVelocityData {
         "km/s" // kilometers per second
     }
 }
+
+/// Motion of a body on the sky relative to the fixed stars, one entry per time.
+#[pyclass]
+#[derive(Default)]
+pub struct BodyRates {
+    pub ra: Vec<f64>,
+    pub dec: Vec<f64>,
+    pub ra_rate: Vec<f64>,
+    pub dec_rate: Vec<f64>,
+    pub rate: Vec<f64>,
+    pub position_angle: Vec<f64>,
+}
+
+#[pymethods]
+impl BodyRates {
+    /// Right ascension of the body in degrees (0-360).
+    #[getter]
+    fn ra(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.ra.clone().into_pyarray(py).unbind()
+    }
+
+    /// Declination of the body in degrees.
+    #[getter]
+    fn dec(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.dec.clone().into_pyarray(py).unbind()
+    }
+
+    /// Eastward rate, d(RA)/dt x cos(Dec), in arcsec/s.
+    #[getter]
+    fn ra_rate(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.ra_rate.clone().into_pyarray(py).unbind()
+    }
+
+    /// Northward rate, d(Dec)/dt, in arcsec/s.
+    #[getter]
+    fn dec_rate(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.dec_rate.clone().into_pyarray(py).unbind()
+    }
+
+    /// Total rate in arcsec/s.
+    #[getter]
+    fn rate(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.rate.clone().into_pyarray(py).unbind()
+    }
+
+    /// Direction of motion in degrees east of north (0-360).
+    #[getter]
+    fn position_angle(&self, py: Python) -> Py<PyArray1<f64>> {
+        self.position_angle.clone().into_pyarray(py).unbind()
+    }
+}

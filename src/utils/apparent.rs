@@ -56,6 +56,18 @@ impl ObserverAberration {
         )
     }
 
+    /// The aberration step of [`apply`](Self::apply) alone, without the
+    /// solar deflection: the part of the correction a body shares with the
+    /// stars around it.
+    pub fn aberrate(&self, direction: [f64; 3]) -> [f64; 3] {
+        ab(
+            &direction,
+            &self.beta,
+            self.sun_distance_au,
+            self.lorentz_inverse,
+        )
+    }
+
     /// Constants for the apparent cosine between distant targets and a body
     /// in the apparent direction `body` (a unit vector) at this observer state.
     pub fn toward(&self, body: [f64; 3]) -> ApparentCosine {

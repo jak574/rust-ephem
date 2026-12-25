@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from astropy.units import Quantity  # type: ignore[import-untyped]
 
 from ._rust_ephem import (
+    BodyRates,
     FileEphemeris,
     GroundEphemeris,
     OEMEphemeris,
@@ -175,6 +176,58 @@ class Ephemeris(abc.ABC):
         Raises:
             ValueError: If a time is outside the ephemeris span or the body is
                 unknown.
+        """
+        ...
+
+    @abc.abstractmethod
+    def get_body_rates(
+        self,
+        body: str,
+        spice_kernel: str | None = None,
+        use_horizons: bool = False,
+        *,
+        times: "datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time | None" = None,
+        apparent: bool = False,
+    ) -> BodyRates:
+        """Motion of a body on the sky relative to the fixed stars.
+
+        The rates are the time derivative of the direction ``get_body_pv``
+        returns with the same arguments, worked out from its position ``r``
+        and velocity ``v``: with ``u = r/|r|``, ``du/dt = (v - u (u.v)) / |r|``,
+        projected on local east and north at ``u``.
+
+        With ``apparent=True`` that direction also moves as the observer's
+        aberration changes, which moves the stars around the body identically.
+        The motion of a fixed star at the same apparent place (the aberration
+        that ``apparent_target_at`` applies, differenced over the same half
+        second as the apparent velocity) is subtracted, so the result is the
+        motion against the star field: the rate to track at, or to trail by.
+        The changing solar deflection of the stars is not removed: it is
+        under 1e-5 arcsec/s beyond a degree from the Sun.
+
+        Args:
+            body: Body name or NAIF ID (``"sun"``, ``"moon"``, ``"499"``).
+            spice_kernel: Optional path to a SPICE kernel to read the body from.
+            use_horizons: Fall back to the JPL Horizons
+                API when SPICE fails.
+            times: Time(s) to evaluate at instead of the ephemeris grid, as
+                for ``get_body_pv``.
+            apparent: Give the motion of the body as it is seen, as for
+                ``get_body_pv``.
+
+        Returns:
+            One entry per time: ``ra`` and ``dec`` (degrees) of the direction,
+            ``ra_rate`` (eastward, d(RA)/dt x cos(Dec)) and ``dec_rate``
+            (northward) in arcsec/s, the total ``rate`` in arcsec/s and the
+            ``position_angle`` of the motion in degrees east of north.
+
+            East and north are not defined at a celestial pole: there the
+            total ``rate`` is still right, but the components and the
+            position angle are along arbitrary axes. With ``apparent=True``
+            the rates are NaN if the ephemeris spans less than a second.
+
+        Raises:
+            ValueError: As for ``get_body_pv``.
         """
         ...
 

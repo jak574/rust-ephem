@@ -98,3 +98,11 @@ def test_apparent_from_horizons_matches_the_kernel(ephemeris: Any) -> None:
     kernel = ephemeris.get_body_pv("Mars barycenter", apparent=True)
     assert separation_arcsec(horizons.position, kernel.position).max() < 1e-4
     np.testing.assert_allclose(horizons.velocity, kernel.velocity, rtol=0, atol=1e-4)
+
+
+def test_apparent_rates_from_horizons(ephemeris: Any) -> None:
+    # Mars' system barycentre provides an independent SPICE reference.
+    mars = ephemeris.get_body_rates("499", use_horizons=True, apparent=True)
+    expected = ephemeris.get_body_rates("Mars barycenter", apparent=True)
+    np.testing.assert_allclose(mars.ra_rate, expected.ra_rate, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(mars.dec_rate, expected.dec_rate, rtol=0, atol=1e-6)

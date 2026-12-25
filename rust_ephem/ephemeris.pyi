@@ -7,13 +7,14 @@ import numpy as np
 import numpy.typing as npt
 
 from ._rust_ephem import (
+    BodyRates,
+    PositionVelocityData,
+)
+from ._rust_ephem import (
     GroundEphemeris as GroundEphemeris,
 )
 from ._rust_ephem import (
     OEMEphemeris as OEMEphemeris,
-)
-from ._rust_ephem import (
-    PositionVelocityData,
 )
 from ._rust_ephem import (
     SPICEEphemeris as SPICEEphemeris,
@@ -261,6 +262,20 @@ class Ephemeris(abc.ABC):
     def get_body_pv(
         self, body: str, spice_kernel: str | None = ..., use_horizons: bool = ...
     ) -> PositionVelocityData: ...
+    @abc.abstractmethod
+    def get_body_rates(
+        self,
+        body: str,
+        spice_kernel: str | None = ...,
+        use_horizons: bool = ...,
+        *,
+        times: datetime
+        | Iterable[datetime]
+        | npt.NDArray[np.datetime64]
+        | Any
+        | None = ...,
+        apparent: bool = ...,
+    ) -> BodyRates: ...
     @abc.abstractmethod
     def get_body(
         self,
