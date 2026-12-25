@@ -109,6 +109,21 @@ The ``ConstraintResult`` object contains:
    total_count = len(result.timestamp)
    print(f"Satisfied: {satisfied_count}/{total_count} timestamps")
 
+A visibility window runs from the first to the last of a run of consecutive
+visible samples. A single visible sample is a window too: its ``start_time``
+and ``end_time`` are equal and its ``duration_seconds`` is 0.
+
+The result is a Pydantic model, and its JSON includes the visibility windows:
+
+.. code-block:: python
+
+   payload = result.model_dump_json()
+   # {"violations": [...], "all_satisfied": false, "constraint_name": "...",
+   #  "visibility": [{"start_time": "2024-01-01T00:47:00Z",
+   #                  "end_time": "2024-01-01T01:34:00Z",
+   #                  "duration_seconds": 2820.0,
+   #                  "start_cause": ["sun"], "end_cause": ["sun"]}, ...]}
+
 
 Combining Constraints
 ---------------------
@@ -204,6 +219,36 @@ included for completeness, but it's not obvious how this would be used in practi
 
    # This is less common but useful for mutually exclusive conditions
 
+
+Adding Your Own Conditions
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A condition the library does not model (an instrument outage, a weather
+forecast) can be combined with a result sample by sample.
+``visibility_windows_from_flags`` then builds the windows of the combined
+flags by the same rule as ``result.visibility``:
+
+.. code-block:: python
+
+   import numpy as np
+   from rust_ephem import visibility_windows_from_flags
+
+   result = sun_constraint.evaluate(ephem, target_ra, target_dec)
+   blocked = np.asarray(result.constraint_array)   # True = violated
+   outage = np.zeros(len(blocked), dtype=bool)     # True = instrument unavailable
+   outage[100:160] = True
+
+   windows = visibility_windows_from_flags(
+       result.timestamps,
+       ~blocked & ~outage,
+       causes={"sun": blocked, "outage": outage},
+   )
+   for window in windows:
+       print(window.start_time, window.start_cause, "->", window.end_time, window.end_cause)
+
+With ``causes``, ``start_cause`` names the rules violated at the sample just
+before the window and ``end_cause`` those violated at the sample just after it;
+both are ``None`` at the edges of the period.
 
 Spacecraft Observation Planning
 -------------------------------

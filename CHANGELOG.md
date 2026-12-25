@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* `evaluate` and `evaluate_moving_body` include zero-duration windows for isolated visible samples. `ConstraintResult.visibility` now returns `rust_ephem.VisibilityWindowResult` objects, and window durations retain fractional seconds.
+
 ## [0.19.2](https://github.com/CosmicFrontierLabs/rust-ephem/compare/v0.19.1...v0.19.2) (2026-12-02)
 
 

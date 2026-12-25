@@ -55,15 +55,13 @@ def target(mode: str, n: int) -> dict[str, Any]:
 
 
 def runs(visible: npt.NDArray[np.bool_]) -> list[tuple[int, int]]:
-    """First and last sample of each visibility window: a run of visible
-    samples, more than one sample long unless it reaches the end."""
+    """First and last sample of each visibility window: a run of visible samples."""
     windows, start = [], None
     for i, seen in enumerate(visible):
         if seen and start is None:
             start = i
         elif not seen and start is not None:
-            if i - 1 != start:
-                windows.append((start, i - 1))
+            windows.append((start, i - 1))
             start = None
     if start is not None:
         windows.append((start, len(visible) - 1))

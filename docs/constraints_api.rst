@@ -2969,7 +2969,8 @@ All Pydantic constraint models inherit these methods:
    Find the visibility windows of each target: the runs of consecutive
    evaluated times at which it is not in-constraint, which are the runs of
    ``False`` in its row of :py:meth:`in_constraint_batch`. The mask is not
-   built.
+   built. A run of one time is a window whose first and last index are
+   equal.
 
    :returns: One int64 array per target, of shape ``(n_windows, 2)``: the index
       of the first and of the last time of each window, both inclusive, into
@@ -3315,7 +3316,25 @@ Result of constraint evaluation containing all violation information.
    - ``cause_value_keys`` (dict[str, list[str]]): Map from a ``start_cause``/
      ``end_cause`` tag to the ``constraint_values`` key(s) it corresponds to. See
      :ref:`visibility-window-cause` below.
-   - ``visibility`` (list[VisibilityWindow]): Contiguous windows when target is visible
+   - ``visibility`` (list[VisibilityWindowResult]): Contiguous windows when target is
+     visible (computed on access)
+
+   ``ConstraintResult`` is a Pydantic model. ``model_dump()`` and
+   ``model_dump_json()`` contain ``violations``, ``all_satisfied``,
+   ``constraint_name`` and the ``visibility`` windows, and
+   ``model_json_schema(mode="serialization")`` describes them, so a result can
+   be returned from a web API as it is. Parsing that JSON preserves the windows.
+   A result constructed without window data serializes ``visibility`` as
+   ``null``. An empty list means the evaluation found no visible samples.
+
+   .. code-block:: python
+
+      import json
+
+      payload = json.loads(result.model_dump_json())
+      for window in payload["visibility"]:
+          print(window["start_time"], window["end_time"], window["duration_seconds"])
+          # 2024-01-01T00:47:00Z 2024-01-01T01:34:00Z 2820.0
 
    **Methods:**
 
@@ -3581,7 +3600,7 @@ Limits of the option:
 Visibility Window Causes
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-Every ``VisibilityWindow`` in ``result.visibility`` carries ``start_cause`` and
+Every window in ``result.visibility`` carries ``start_cause`` and
 ``end_cause``: the tag(s) of the leaf constraint(s) whose own pass/fail state
 flipped at that exact boundary sample. This answers "which constraint ended
 to let the window start" and "which constraint started to end the window" for
@@ -3702,18 +3721,72 @@ Information about a specific constraint violation time window.
           print(f"  Severity: {violation.max_severity:.2f}")
           print(f"  Description: {violation.description}")
 
+Windows from Flags
+^^^^^^^^^^^^^^^^^^
+
+.. py:function:: visibility_windows_from_flags(times, visible, causes=None)
+
+   Find the visibility windows of per-sample visibility flags, by the rule of
+   ``evaluate()``: each run of consecutive visible samples is a window from its
+   first to its last sample, and a run of one sample is a window of zero
+   duration. Use it to get windows in the library's form after combining a
+   result with conditions of your own.
+
+   :param times: Sample times in increasing order: a sequence of datetimes, a
+      ``datetime64`` array or an astropy ``Time``
+   :param visible: One boolean per time, True where the target is visible
+   :param causes: Optional mapping from a cause name to one boolean per time,
+      True where that rule is violated
+   :returns: The windows in time order. With ``causes``, ``start_cause`` lists
+      the names violated at the sample just before the window and ``end_cause``
+      those violated at the sample just after it, in mapping order (an empty
+      list if none is); each is ``None`` where the window touches the edge of
+      the period. Both are ``None`` without ``causes``.
+   :rtype: list[VisibilityWindowResult]
+   :raises ValueError: If the lengths differ or ``times`` is not increasing
+
+   .. code-block:: python
+
+      import numpy as np
+      from rust_ephem import visibility_windows_from_flags
+
+      result = constraint.evaluate(ephem, target_ra=83.63, target_dec=22.01)
+      blocked = np.asarray(result.constraint_array)  # True = violated
+      windows = visibility_windows_from_flags(
+          result.timestamps,
+          ~blocked & ~outage,
+          causes={"constraint": blocked, "outage": outage},
+      )
+
+   Unlike the ``start_cause``/``end_cause`` of ``result.visibility``, which name
+   the leaf constraints whose state *changed* at the boundary, these name the
+   rules that are *violated* at the neighbouring sample.
+
 VisibilityWindow
 ^^^^^^^^^^^^^^^^
 
 Time window when the observation target is not constrained (visible).
 
-.. py:class:: VisibilityWindow
+``ConstraintResult.visibility``, ``MovingVisibilityResult.visibility`` and
+``visibility_windows_from_flags()`` return ``VisibilityWindowResult``, a
+Pydantic model with the attributes below, ``start_cause`` and ``end_cause``
+(see :ref:`visibility-window-cause`). The native ``Constraint`` API and
+``GridResult.target()`` return the read-only ``VisibilityWindow`` class, which
+has the same attributes.
+
+.. py:class:: VisibilityWindowResult
+              VisibilityWindow
 
    **Attributes:**
 
    - ``start_time`` (datetime): Start time of visibility window
    - ``end_time`` (datetime): End time of visibility window
    - ``duration_seconds`` (float): Duration of the window in seconds (computed property)
+
+   A window runs from the first to the last of a run of consecutive visible
+   samples. A single visible sample between two violated ones (or at either
+   end of the evaluated period) is a window too, with ``start_time ==
+   end_time`` and ``duration_seconds == 0``.
 
    **Example:**
 

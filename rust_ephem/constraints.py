@@ -9,9 +9,10 @@ to configure the Rust constraint evaluators.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from enum import Enum
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, SupportsFloat, cast
 
@@ -26,6 +27,8 @@ from pydantic import (
     SerializationInfo,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    computed_field,
+    field_serializer,
     field_validator,
     model_serializer,
     model_validator,
@@ -36,10 +39,15 @@ import rust_ephem
 
 from ._rust_ephem import ConstraintResult as _RustConstraintResult
 from ._rust_ephem import ElementwiseResult, GridResult, RouteResult, _mounting_angles
+from ._rust_ephem import (
+    _visibility_windows_from_flags as _native_windows_from_flags,
+)
 from .ephemeris import Ephemeris
 
 if TYPE_CHECKING:
     from astropy.time import Time  # type: ignore[import-untyped]
+
+    from ._rust_ephem import VisibilityWindow as _RustVisibilityWindow
 
 #: Default number of roll-angle samples used when sweeping spacecraft roll in
 #: :meth:`~RustConstraintMixin.instantaneous_field_of_regard` when ``target_roll``
@@ -64,6 +72,16 @@ class ConstraintViolation(BaseModel):
     )
 
 
+class VisibilityWindowResult(BaseModel):
+    """A visibility window: a run of consecutive visible samples."""
+
+    start_time: datetime
+    end_time: datetime
+    duration_seconds: float
+    start_cause: list[str] | None = None
+    end_cause: list[str] | None = None
+
+
 class ConstraintResult(BaseModel):
     """Result of constraint evaluation containing all violations."""
 
@@ -76,6 +94,12 @@ class ConstraintResult(BaseModel):
         ..., description="Whether constraint was satisfied for entire time range"
     )
     constraint_name: str = Field(..., description="Name/description of the constraint")
+
+    # Keep windows supplied by a serialized result. Native results derive
+    # them lazily, and only the computed field is included in output.
+    saved_visibility: list[VisibilityWindowResult] | None = Field(
+        default=None, validation_alias="visibility", exclude=True, repr=False
+    )
 
     # Backing store for lazy access to timestamps/constraint_array/visibility.
     # Set via the _from_rust_result factory below, not through __init__: pydantic
@@ -116,6 +140,7 @@ class ConstraintResult(BaseModel):
                 ],
                 "all_satisfied": all_satisfied,
                 "constraint_name": rust_result.constraint_name,
+                "saved_visibility": None,
             },
         )
         object.__setattr__(
@@ -166,7 +191,7 @@ class ConstraintResult(BaseModel):
 
     @property
     def cause_value_keys(self) -> dict[str, list[str]]:
-        """Map from a ``VisibilityWindow.start_cause``/``end_cause`` tag to the
+        """Map from a visibility window ``start_cause``/``end_cause`` tag to the
         ``constraint_values`` key(s) it corresponds to.
 
         The two namespaces use different prefixing conventions - cause tags are
@@ -180,12 +205,40 @@ class ConstraintResult(BaseModel):
             return self._rust_result_ref.cause_value_keys
         return {}
 
+    @cached_property
+    def _native_visibility(self) -> list[_RustVisibilityWindow]:
+        # The native windows are read-only and their cause getters return
+        # fresh lists. Retain these, not callers' mutable Python models.
+        assert self._rust_result_ref is not None
+        return self._rust_result_ref.visibility
+
+    # Computed on access, and by model_dump()/model_dump_json().
+    @computed_field(  # type: ignore[prop-decorator]
+        description="Visibility windows when the constraint is satisfied"
+    )
     @property
-    def visibility(self) -> list[rust_ephem.VisibilityWindow]:
+    def visibility(self) -> list[VisibilityWindowResult]:
         """Visibility windows when the constraint is satisfied (target visible)."""
-        if self._rust_result_ref is not None:
-            return self._rust_result_ref.visibility
-        return []
+        if self._rust_result_ref is None:
+            return self.saved_visibility or []
+        return [
+            VisibilityWindowResult(
+                start_time=window.start_time,
+                end_time=window.end_time,
+                duration_seconds=window.duration_seconds,
+                start_cause=window.start_cause,
+                end_cause=window.end_cause,
+            )
+            for window in self._native_visibility
+        ]
+
+    @field_serializer("visibility")
+    def _serialize_visibility(
+        self, windows: list[VisibilityWindowResult]
+    ) -> list[VisibilityWindowResult] | None:
+        if self._rust_result_ref is None and self.saved_visibility is None:
+            return None
+        return windows
 
     def total_violation_duration(self) -> float:
         """Get the total duration of violations in seconds."""
@@ -3757,16 +3810,6 @@ ConstraintListConfig: TypeAdapter[list[ConstraintConfig]] = TypeAdapter(
 )
 
 
-class VisibilityWindowResult(BaseModel):
-    """Visibility window for a moving target."""
-
-    start_time: datetime
-    end_time: datetime
-    duration_seconds: float
-    start_cause: list[str] | None = None
-    end_cause: list[str] | None = None
-
-
 class MovingVisibilityResult(BaseModel):
     """Result for moving target visibility evaluation."""
 
@@ -3786,3 +3829,62 @@ class MovingVisibilityResult(BaseModel):
         "ConstraintResult.cause_value_keys for why this can't be derived by "
         "string-matching a prefix.",
     )
+
+
+def visibility_windows_from_flags(
+    times: Sequence[datetime] | npt.NDArray[np.datetime64] | Time,
+    visible: npt.ArrayLike,
+    causes: Mapping[str, npt.ArrayLike] | None = None,
+) -> list[VisibilityWindowResult]:
+    """Find the visibility windows of per-sample visibility flags.
+
+    The windows are built by the rule of :meth:`evaluate`: each run of
+    consecutive visible samples is a window from its first to its last sample,
+    and a run of one sample is a window of zero duration. Use it to get windows
+    in the library's form after combining a result with conditions of your own.
+
+    Args:
+        times: Sample times in increasing order (datetimes, a ``datetime64``
+            array or an astropy ``Time``).
+        visible: One boolean per time, True where the target is visible.
+        causes: Optional mapping from a cause name to one boolean per time,
+            True where that rule is violated.
+
+    Returns:
+        The windows in time order. With ``causes``, ``start_cause`` lists the
+        names violated at the sample just before the window and ``end_cause``
+        those violated at the sample just after it, in mapping order; each is
+        None where the window touches the edge of the period. Both are None
+        without ``causes``.
+
+    Raises:
+        ValueError: If the lengths differ or ``times`` is not increasing.
+    """
+    flags = np.asarray(visible, dtype=bool)
+    if flags.ndim != 1:
+        raise ValueError("visible must be one-dimensional")
+    violated = {
+        name: np.asarray(mask, dtype=bool) for name, mask in (causes or {}).items()
+    }
+    for name, mask in violated.items():
+        if mask.shape != flags.shape:
+            raise ValueError(
+                f"causes[{name!r}] must have one value per time, got shape "
+                f"{mask.shape} for {flags.size} times"
+            )
+
+    def violated_at(index: int) -> list[str] | None:
+        if causes is None or not 0 <= index < flags.size:
+            return None
+        return [name for name, mask in violated.items() if mask[index]]
+
+    return [
+        VisibilityWindowResult(
+            start_time=window.start_time,
+            end_time=window.end_time,
+            duration_seconds=window.duration_seconds,
+            start_cause=violated_at(first - 1),
+            end_cause=violated_at(last + 1),
+        )
+        for first, last, window in _native_windows_from_flags(times, flags.tolist())
+    ]

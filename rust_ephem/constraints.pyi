@@ -6,7 +6,7 @@ using Pydantic. These models can be serialized to/from JSON and used
 to configure the Rust constraint evaluators.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -25,8 +25,6 @@ from .ephemeris import Ephemeris
 
 DEFAULT_N_POINTS: int
 DEFAULT_N_ROLL_SAMPLES: int
-
-from rust_ephem import VisibilityWindow
 
 class RollReference(str, Enum):
     SUN = "sun"
@@ -56,7 +54,7 @@ class ConstraintResult(BaseModel):
     @property
     def cause_value_keys(self) -> dict[str, list[str]]: ...
     @property
-    def visibility(self) -> list[VisibilityWindow]: ...
+    def visibility(self) -> list[VisibilityWindowResult]: ...
     def total_violation_duration(self) -> float: ...
     def in_constraint(self, time: datetime) -> bool: ...
 
@@ -605,3 +603,10 @@ ConstraintConfig: TypeAlias = (
 )
 CombinedConstraintConfig: TypeAdapter[ConstraintConfig]
 ConstraintListConfig: TypeAdapter[list[ConstraintConfig]]
+
+def visibility_windows_from_flags(
+    times: Sequence[datetime] | npt.NDArray[np.datetime64] | Time,
+    visible: npt.ArrayLike,
+    causes: Mapping[str, npt.ArrayLike] | None = None,
+) -> list[VisibilityWindowResult]:
+    """Find the visibility windows of per-sample visibility flags."""

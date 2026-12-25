@@ -74,7 +74,9 @@ from .constraints import (
     StrayLightStatus,
     SunConstraint,
     TransparencyLevel,
+    VisibilityWindowResult,
     XorConstraint,
+    visibility_windows_from_flags,
 )
 from .ephemeris import Ephemeris, EphemerisType
 from .geometry import (
@@ -155,6 +157,7 @@ __all__ = [
     "TLERecord",
     "TransparencyLevel",
     "VisibilityWindow",
+    "VisibilityWindowResult",
     "XorConstraint",
     "angular_separation",
     "attitude_from_matrix",
@@ -186,5 +189,6 @@ __all__ = [
     "radec_to_unit_vector",
     "true_anomaly_from_mean_anomaly",
     "unit_vector_to_radec",
+    "visibility_windows_from_flags",
     "write_constraint_toml",
 ]
