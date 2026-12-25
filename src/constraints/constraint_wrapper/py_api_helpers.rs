@@ -48,8 +48,13 @@ const REDUCE_BLOCK_CELLS: usize = 1 << 24;
 /// Scanning a row costs about a nanosecond per cell or less.
 const REDUCE_PARALLEL_MIN_CELLS: usize = 262_144;
 
-/// Cells of an apparent grid evaluated as paired elements in one call.
+/// Cells of an apparent mask evaluated as paired elements in one call.
 const APPARENT_PAIRED_BLOCK_CELLS: usize = 1 << 20;
+
+/// A full grid also holds per-component masks and floating-point values
+/// while copying each block into the output. Limit this scratch space to
+/// 65,536 paired elements or one complete target, whichever is larger.
+const APPARENT_GRID_BLOCK_CELLS: usize = 1 << 16;
 
 /// The distinct values of `indices` in ascending order, and the place of each
 /// index among them. Every index must be below `n_source`.
@@ -925,7 +930,7 @@ impl PyConstraint {
             }
         } else {
             let block = if paired_catalogue {
-                (APPARENT_PAIRED_BLOCK_CELLS / n_times).clamp(1, n_targets)
+                (APPARENT_GRID_BLOCK_CELLS / n_times).clamp(1, n_targets)
             } else {
                 1
             };

@@ -460,6 +460,31 @@ def test_proper_bright_star_grid_across_times(leo: Any, mixed: bool, n: int) -> 
         np.testing.assert_array_equal(visible, ~row)
 
 
+def test_proper_grid_keeps_target_order_across_blocks(leo: Any) -> None:
+    """Cross the 65,536-cell block boundary and finish with a partial block."""
+    star = re.BrightStarConstraint(stars=[(90.0, 0.0)], fov_radius=0.5)
+    tree = star | re.SunConstraint(min_angle=1)
+    ras = np.array([90.0, 91.0, 90.5])
+    decs = np.array([0.1, 0.2, 0.0])
+    reference = tree.evaluate_grid(leo, ras, decs, apparent=True, target_apparent=True)
+    rows = np.arange(1025) % len(ras)
+    grid = tree.evaluate_grid(
+        leo, ras[rows], decs[rows], apparent=True, target_apparent=True
+    )
+    assert grid.constraint_array.size > 65_536
+    assert reference.constraint_array.any() and not reference.constraint_array.all()
+    np.testing.assert_array_equal(
+        grid.constraint_array, reference.constraint_array[rows]
+    )
+    assert grid.cause_value_keys == reference.cause_value_keys
+    for key, flags in reference.component_violated.items():
+        np.testing.assert_array_equal(grid.component_violated[key], flags[rows])
+    for key, values in reference.constraint_values.items():
+        np.testing.assert_allclose(
+            grid.constraint_values[key], values[rows], atol=1e-10, rtol=0.0
+        )
+
+
 def test_paired_star_count_uses_each_times_catalogue_frame(leo: Any) -> None:
     star = re.BrightStarConstraint(
         stars=[(90.0, 0.0), (90.1, 0.0)], fov_radius=0.5, min_stars=2
