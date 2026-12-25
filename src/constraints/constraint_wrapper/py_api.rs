@@ -55,13 +55,18 @@ pub struct PyConstraint {
 }
 
 impl PyConstraint {
-    /// Resolve names once from the decoded keys, alongside the evaluator.
     fn from_config(value: &serde_json::Value) -> PyResult<Self> {
+        Self::from_decoded(value, value.to_string())
+    }
+
+    /// Resolve names from decoded keys, retaining the original JSON when
+    /// available so a large star catalogue need not be serialized again.
+    fn from_decoded(value: &serde_json::Value, config_json: String) -> PyResult<Self> {
         let evaluator = parse_constraint_json(value)?;
-        let cause_names = CauseNames::new(value, &evaluator.cause_tags())?;
+        let cause_names = CauseNames::new(value, || evaluator.cause_tags())?;
         Ok(Self {
             evaluator,
-            config_json: value.to_string(),
+            config_json,
             cause_names,
         })
     }
@@ -1131,7 +1136,7 @@ impl PyConstraint {
                  evaluating with with_site_conditions(samples_json) or with_sky_brightness(samples_json)",
             ));
         }
-        Self::from_config(&value)
+        Self::from_decoded(&value, json_str.to_owned())
     }
 
     /// Build a constraint from JSON in which sampled constraints already
@@ -1141,7 +1146,7 @@ impl PyConstraint {
     fn _from_json_with_samples(json_str: &str) -> PyResult<Self> {
         let value: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid JSON: {e}")))?;
-        Self::from_config(&value)
+        Self::from_decoded(&value, json_str.to_owned())
     }
 
     /// Return a copy of this constraint evaluated against site-condition samples

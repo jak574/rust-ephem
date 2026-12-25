@@ -85,12 +85,17 @@ impl CauseNames {
     /// Match the names in `config` to the type-derived cause tags of its
     /// evaluator. Unnamed constraints keep their tag, numbered as if no
     /// constraint were named; every reported tag must be distinct.
-    pub(super) fn new(config: &Value, generated: &[String]) -> PyResult<Self> {
-        let mut names = Vec::with_capacity(generated.len());
+    pub(super) fn new(
+        config: &Value,
+        generate_tags: impl FnOnce() -> Vec<String>,
+    ) -> PyResult<Self> {
+        let mut names = Vec::new();
         collect_names(config, &mut names)?;
         if names.iter().all(Option::is_none) {
             return Ok(Self(HashMap::new()));
         }
+        // Formatting and numbering all leaf tags is only needed for renames.
+        let generated = generate_tags();
         if names.len() != generated.len() {
             return Err(PyValueError::new_err(
                 "Constraint names do not match the causes this constraint reports",
@@ -181,7 +186,16 @@ mod tests {
 
     fn tags(config: Value, generated: &[&str]) -> PyResult<Vec<String>> {
         let generated: Vec<String> = generated.iter().map(|tag| tag.to_string()).collect();
-        Ok(CauseNames::new(&config, &generated)?.tags(generated))
+        Ok(CauseNames::new(&config, || generated.clone())?.tags(generated))
+    }
+
+    #[test]
+    fn unnamed_trees_do_not_generate_cause_tags_on_construction() {
+        let config = json!({"type": "or", "constraints": [
+            {"type": "sun", "name": null},
+            {"type": "not", "constraint": {"type": "moon"}},
+        ]});
+        CauseNames::new(&config, || panic!("generated tags for an unnamed tree")).unwrap();
     }
 
     #[test]
