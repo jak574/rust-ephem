@@ -83,6 +83,11 @@ fn radec_to_unit(ra_deg: f64, dec_deg: f64) -> [f64; 3] {
 }
 
 #[inline]
+pub(crate) fn panel_is_axial([_, y, z]: [f64; 3]) -> bool {
+    (y * y + z * z).sqrt() <= NEAR_ZERO
+}
+
+#[inline]
 pub fn roll_is_unconstrained(
     target: &[f64; 3],
     sun_unit: &[f64; 3],
@@ -94,9 +99,7 @@ pub fn roll_is_unconstrained(
 
     // Also unconstrained if panel normal has no Y/Z component in body frame
     // (perpendicular to the Y-Z plane, so roll can't change illumination).
-    let panel_proj = (panel_normal[1] * panel_normal[1] + panel_normal[2] * panel_normal[2]).sqrt();
-
-    sun_along_boresight || panel_proj <= NEAR_ZERO
+    sun_along_boresight || panel_is_axial(panel_normal)
 }
 
 /// Roll-zero axes of the north-referenced body frame for boresight `x_axis`:

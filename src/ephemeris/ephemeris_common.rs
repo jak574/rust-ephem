@@ -773,10 +773,11 @@ pub(crate) fn solar_optimal_roll_at(
     let times = crate::utils::time_utils::python_datetimes_to_utc(times)?;
     let (ras, decs) = (floats(ras, "ras")?, floats(decs, "decs")?);
     let n = paired_rows(&ras, &decs, &times, None)?;
-    let [_, y, z] = panel_normal;
-    if panel_normal.iter().any(|v| !v.is_finite()) || (y == 0.0 && z == 0.0) {
+    if panel_normal.iter().any(|v| !v.is_finite())
+        || crate::constraints::solar_roll::panel_is_axial(panel_normal)
+    {
         return Err(pyo3::exceptions::PyValueError::new_err(
-            "panel_normal must be finite with a non-zero Y or Z component",
+            "panel_normal must be finite with a YZ projection longer than 1e-12",
         ));
     }
     let source_times = source
