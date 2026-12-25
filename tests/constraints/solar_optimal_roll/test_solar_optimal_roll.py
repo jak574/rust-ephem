@@ -125,6 +125,39 @@ def test_roll_offsets_are_measured_from_it(
 
 
 @pytest.mark.parametrize("apparent", [False, True])
+def test_sparse_offsets_keep_free_elements_and_duplicate_times(
+    ephem: re.FileEphemeris, apparent: bool
+) -> None:
+    ras, decs, times = elements(on_grid=False)
+    times[::2] = times[1]
+    optimum = ephem.solar_optimal_roll(ras, decs, times, apparent=apparent)
+    rule = SolarRollConstraint(tolerance_deg=0.0)
+    for offsets in ([None] * N, [None, 0.0, None, 90.0] * (N // 4)):
+        expected = rule.in_constraint_elementwise(
+            ephem,
+            ras,
+            decs,
+            times=times,
+            target_rolls=[
+                None if offset is None else float(angle + offset)
+                for angle, offset in zip(optimum, offsets, strict=True)
+            ],
+            n_roll_samples=4,
+            apparent=apparent,
+        )
+        actual = rule.in_constraint_elementwise(
+            ephem,
+            ras,
+            decs,
+            times=times,
+            roll_offsets=offsets,
+            n_roll_samples=4,
+            apparent=apparent,
+        )
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("apparent", [False, True])
 def test_it_is_the_nominal_roll_a_stray_light_limit_reports(
     ephem: re.FileEphemeris, apparent: bool
 ) -> None:

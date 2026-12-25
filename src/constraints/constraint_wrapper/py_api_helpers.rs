@@ -336,6 +336,7 @@ impl PyConstraint {
         // known: the ephemeris the elements are evaluated on, apparent or not.
         let rolls_on = |ephem: &dyn EphemerisBase, ras: &[f64], decs: &[f64], rows: &[usize]| {
             roll_offsets
+                .filter(|offsets| offsets.iter().any(Option::is_some))
                 .map(|offsets| {
                     crate::constraints::solar_roll::rolls_from_nominal(
                         ephem, ras, decs, rows, offsets,
