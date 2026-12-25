@@ -6,34 +6,79 @@ use ndarray::Array2;
 use pyo3::PyResult;
 use std::ops::{Index, IndexMut};
 
-type AttributedRollEvaluation<'a> =
-    dyn Fn(Option<RollCell>, f64) -> PyResult<super::core::BatchWithCauses> + 'a;
+/// Uniform rolls cover the whole grid. Solar candidates pair each unresolved
+/// cell with its own roll, in the same order for every child of the tree.
+#[derive(Clone, Copy)]
+pub enum Trial<'a> {
+    Uniform(f64),
+    Paired(&'a [RollCell], &'a [f64]),
+}
 
-/// Prepared attributed sweep, owned by one evaluation only. Cached results are
-/// safe without fingerprints because the ephemeris and targets stay borrowed.
+type AttributedRollEvaluation<'a> =
+    dyn Fn(Trial<'_>) -> PyResult<super::core::BatchWithCauses> + 'a;
+
 pub struct PreparedAttributedRollEvaluator<'a>(Box<AttributedRollEvaluation<'a>>);
 
 impl<'a> PreparedAttributedRollEvaluator<'a> {
-    /// `f(None, roll)` evaluates the whole grid at a roll; `f(Some(cell), roll)`
-    /// gives the same result for that cell alone, as 1 x 1 masks.
-    pub fn new(
-        f: impl Fn(Option<RollCell>, f64) -> PyResult<super::core::BatchWithCauses> + 'a,
-    ) -> Self {
+    pub fn new(f: impl Fn(Trial<'_>) -> PyResult<super::core::BatchWithCauses> + 'a) -> Self {
         Self(Box::new(f))
     }
 
-    pub fn evaluate(&self, roll: f64) -> PyResult<super::core::BatchWithCauses> {
-        (self.0)(None, roll)
+    pub fn trial(&self, trial: Trial<'_>) -> PyResult<super::core::BatchWithCauses> {
+        (self.0)(trial)
     }
 
-    /// One cell of the grid at a roll of its own.
+    pub fn evaluate(&self, roll: f64) -> PyResult<super::core::BatchWithCauses> {
+        self.trial(Trial::Uniform(roll))
+    }
+
+    #[cfg(test)]
     pub fn evaluate_cell(
         &self,
         cell: RollCell,
         roll: f64,
     ) -> PyResult<super::core::BatchWithCauses> {
-        (self.0)(Some(cell), roll)
+        self.trial(Trial::Paired(&[cell], &[roll]))
     }
+}
+
+/// Gather the directions and ephemeris rows of one bounded block.
+fn gather(
+    ras: &[f64],
+    decs: &[f64],
+    indices: Option<&[usize]>,
+    cells: &[RollCell],
+) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    let cell_ras = cells.iter().map(|&(i, _)| ras[i]).collect();
+    let cell_decs = cells.iter().map(|&(i, _)| decs[i]).collect();
+    let rows = cells
+        .iter()
+        .map(|&(_, j)| indices.map_or(j, |idx| idx[j]))
+        .collect();
+    (cell_ras, cell_decs, rows)
+}
+
+/// Use one paired call per solar limit instead of rebuilding a full set
+/// of body states per cell. No continuous values are needed for a witness.
+fn paired_leaf_mask<T: ConstraintEvaluator + ?Sized>(
+    evaluator: &T,
+    ephemeris: &dyn EphemerisBase,
+    ras: &[f64],
+    decs: &[f64],
+    indices: Option<&[usize]>,
+    cells: &[RollCell],
+    angles: &[f64],
+) -> PyResult<Option<Vec<bool>>> {
+    if !evaluator.paired_sweep_leaf() {
+        return Ok(None);
+    }
+    let (ra, dec, rows) = gather(ras, decs, indices, cells);
+    let fixed: Vec<_> = angles.iter().copied().map(Some).collect();
+    evaluator.mask_diagonal(ephemeris, &ra, &dec, Some(&rows), Some(&fixed))
+}
+
+fn column(values: Vec<bool>) -> Array2<bool> {
+    ndarray::Array1::from(values).insert_axis(ndarray::Axis(1))
 }
 
 pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
@@ -53,11 +98,11 @@ pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
             indices,
             Some(EvaluationRoll::Sweep(0.0)),
         )?;
-        return Ok(PreparedAttributedRollEvaluator::new(move |cell, _| {
-            let Some(cell) = cell else {
+        return Ok(PreparedAttributedRollEvaluator::new(move |trial| {
+            let Trial::Paired(cells, _) = trial else {
                 return Ok(result.clone());
             };
-            let one = |mask: &Array2<bool>| Array2::from_elem((1, 1), mask[cell]);
+            let one = |mask: &Array2<bool>| column(cells.iter().map(|&cell| mask[cell]).collect());
             Ok(super::core::BatchWithCauses {
                 violated: one(&result.violated),
                 named: (result.named.iter())
@@ -71,19 +116,50 @@ pub fn prepare_with_causes<'a, T: ConstraintEvaluator + ?Sized>(
     {
         return Ok(prepared);
     }
-    Ok(PreparedAttributedRollEvaluator::new(move |cell, roll| {
-        let roll = Some(EvaluationRoll::Sweep(roll));
-        let Some((i, j)) = cell else {
-            return evaluator.in_constraint_batch_with_causes(ephemeris, ras, decs, indices, roll);
+    Ok(PreparedAttributedRollEvaluator::new(move |trial| {
+        let (cells, rolls) = match trial {
+            Trial::Uniform(roll) => {
+                return evaluator.in_constraint_batch_with_causes(
+                    ephemeris,
+                    ras,
+                    decs,
+                    indices,
+                    Some(EvaluationRoll::Sweep(roll)),
+                )
+            }
+            Trial::Paired(cells, rolls) => (cells, rolls),
         };
-        let time = indices.map_or(j, |idx| idx[j]);
-        evaluator.in_constraint_batch_with_causes(
-            ephemeris,
-            &ras[i..=i],
-            &decs[i..=i],
-            Some(&[time]),
-            roll,
-        )
+        if let Some(mask) =
+            paired_leaf_mask(evaluator, ephemeris, ras, decs, indices, cells, rolls)?
+        {
+            let violated = column(mask);
+            let tag = super::core::value_key_prefix(&evaluator.name());
+            return Ok(super::core::BatchWithCauses {
+                named: std::collections::HashMap::from([(tag, violated.clone())]),
+                violated,
+            });
+        }
+        // Preserve sweep semantics for wrappers containing pinned leaves.
+        let mut violated = Array2::from_elem((cells.len(), 1), false);
+        let mut named = std::collections::HashMap::new();
+        for (k, (&(i, j), &roll)) in cells.iter().zip(rolls).enumerate() {
+            let time = indices.map_or(j, |idx| idx[j]);
+            let result = evaluator.in_constraint_batch_with_causes(
+                ephemeris,
+                &ras[i..=i],
+                &decs[i..=i],
+                Some(&[time]),
+                Some(EvaluationRoll::Sweep(roll)),
+            )?;
+            violated[[k, 0]] = result.violated[[0, 0]];
+            for (key, mask) in result.named {
+                named
+                    .entry(key)
+                    .or_insert_with(|| Array2::from_elem((cells.len(), 1), false))[[k, 0]] =
+                    mask[[0, 0]];
+            }
+        }
+        Ok(super::core::BatchWithCauses { violated, named })
     }))
 }
 
@@ -129,37 +205,41 @@ pub fn prepare_attributed_leaf<'a, T: ConstraintEvaluator + ?Sized>(
         chunks.push((start, end, prepared));
     }
     let tag = super::core::value_key_prefix(&evaluator.name());
-    Ok(Some(PreparedAttributedRollEvaluator::new(
-        move |cell, roll| {
-            if let Some((i, j)) = cell {
-                let column = if time_invariant { 0 } else { j };
-                let (_, _, prepared) = &chunks[(i * n_columns + column) / MAX_PREPARED_CELLS];
-                let violated =
-                    Array2::from_elem((1, 1), prepared.evaluate(&[(i, column)], roll)?[0]);
+    Ok(Some(PreparedAttributedRollEvaluator::new(move |trial| {
+        let roll = match trial {
+            Trial::Uniform(roll) => roll,
+            Trial::Paired(cells, rolls) => {
+                let mut values = Vec::with_capacity(cells.len());
+                for (&(i, j), &roll) in cells.iter().zip(rolls) {
+                    let j = if time_invariant { 0 } else { j };
+                    let (_, _, prepared) = &chunks[(i * n_columns + j) / MAX_PREPARED_CELLS];
+                    values.push(prepared.evaluate(&[(i, j)], roll)?[0]);
+                }
+                let violated = column(values);
                 return Ok(super::core::BatchWithCauses {
                     named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
                     violated,
                 });
             }
-            let mut values = vec![false; len];
-            for (start, end, prepared) in &chunks {
-                let cells: Vec<_> = (*start..*end)
-                    .map(|index| (index / n_columns, index % n_columns))
-                    .collect();
-                let chunk = prepared.evaluate(&cells, roll)?;
-                values[*start..*end].copy_from_slice(&chunk);
-            }
-            let violated = if time_invariant {
-                Array2::from_shape_fn((n_targets, n_times), |(i, _)| values[i])
-            } else {
-                Array2::from_shape_vec((n_targets, n_times), values).unwrap()
-            };
-            Ok(super::core::BatchWithCauses {
-                named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
-                violated,
-            })
-        },
-    )))
+        };
+        let mut values = vec![false; len];
+        for (start, end, prepared) in &chunks {
+            let cells: Vec<_> = (*start..*end)
+                .map(|index| (index / n_columns, index % n_columns))
+                .collect();
+            let chunk = prepared.evaluate(&cells, roll)?;
+            values[*start..*end].copy_from_slice(&chunk);
+        }
+        let violated = if time_invariant {
+            Array2::from_shape_fn((n_targets, n_times), |(i, _)| values[i])
+        } else {
+            Array2::from_shape_vec((n_targets, n_times), values).unwrap()
+        };
+        Ok(super::core::BatchWithCauses {
+            named: std::collections::HashMap::from([(tag.clone(), violated.clone())]),
+            violated,
+        })
+    })))
 }
 
 pub type RollCell = (usize, usize);
@@ -179,18 +259,38 @@ pub fn evaluate_per_target(
         .collect()
 }
 // Bound temporary geometry independently of the size of the output matrix.
-const MAX_PREPARED_CELLS: usize = 65_536;
-type RollEvaluation<'a> = dyn Fn(&[RollCell], f64) -> PyResult<Vec<bool>> + 'a;
+pub(super) const MAX_PREPARED_CELLS: usize = 65_536;
+#[derive(Clone, Copy)]
+pub enum Rolls<'a> {
+    Uniform(f64),
+    Paired(&'a [f64]),
+}
+type RollEvaluation<'a> = dyn Fn(&[RollCell], Rolls<'_>) -> PyResult<Vec<bool>> + 'a;
 
 pub struct PreparedRollEvaluator<'a>(Box<RollEvaluation<'a>>);
 
 impl<'a> PreparedRollEvaluator<'a> {
     pub fn new(f: impl Fn(&[RollCell], f64) -> PyResult<Vec<bool>> + 'a) -> Self {
+        Self::batched(move |cells, rolls| match rolls {
+            Rolls::Uniform(roll) => f(cells, roll),
+            Rolls::Paired(angles) => cells
+                .iter()
+                .zip(angles)
+                .map(|(&cell, &roll)| Ok(f(&[cell], roll)?[0]))
+                .collect(),
+        })
+    }
+
+    pub fn batched(f: impl Fn(&[RollCell], Rolls<'_>) -> PyResult<Vec<bool>> + 'a) -> Self {
         Self(Box::new(f))
     }
 
+    pub fn trial(&self, cells: &[RollCell], rolls: Rolls<'_>) -> PyResult<Vec<bool>> {
+        (self.0)(cells, rolls)
+    }
+
     pub fn evaluate(&self, cells: &[RollCell], roll_deg: f64) -> PyResult<Vec<bool>> {
-        (self.0)(cells, roll_deg)
+        self.trial(cells, Rolls::Uniform(roll_deg))
     }
 }
 
@@ -252,34 +352,46 @@ pub fn prepare<'a, T: ConstraintEvaluator + ?Sized>(
     } else {
         None
     };
-    Ok(PreparedRollEvaluator::new(move |cells, roll| {
-        // A cell tried alone, at a roll of its own, is evaluated without the
-        // rest of its chunk.
-        if let (None, &[(i, j)]) = (&independent_mask, cells) {
-            let time = time_indices.map_or(j, |idx| idx[j]);
-            let mask = evaluator.in_constraint_batch_at_roll(
-                ephemeris,
-                &ras[i..=i],
-                &decs[i..=i],
-                Some(&[time]),
-                EvaluationRoll::Sweep(roll),
-            )?;
-            return Ok(vec![mask[[0, 0]]]);
+    let evaluate_one = move |(i, j): RollCell, roll| {
+        let time = time_indices.map_or(j, |idx| idx[j]);
+        let mask = evaluator.in_constraint_batch_at_roll(
+            ephemeris,
+            &ras[i..=i],
+            &decs[i..=i],
+            Some(&[time]),
+            EvaluationRoll::Sweep(roll),
+        )?;
+        Ok::<_, pyo3::PyErr>(mask[[0, 0]])
+    };
+    Ok(PreparedRollEvaluator::batched(move |cells, rolls| {
+        if let Some(mask) = &independent_mask {
+            return Ok(cells.iter().map(|&cell| mask[local_cells[cell]]).collect());
         }
-        let mask;
-        let mask = match &independent_mask {
-            Some(mask) => mask,
-            None => {
-                mask = evaluator.in_constraint_batch_at_roll(
-                    ephemeris,
-                    &subset_ras,
-                    &subset_decs,
-                    Some(&indices),
-                    EvaluationRoll::Sweep(roll),
-                )?;
-                &mask
+        let roll = match rolls {
+            Rolls::Uniform(roll) if cells.len() == 1 => {
+                return Ok(vec![evaluate_one(cells[0], roll)?])
+            }
+            Rolls::Uniform(roll) => roll,
+            Rolls::Paired(angles) => {
+                if let Some(mask) =
+                    paired_leaf_mask(evaluator, ephemeris, ras, decs, time_indices, cells, angles)?
+                {
+                    return Ok(mask);
+                }
+                return cells
+                    .iter()
+                    .zip(angles)
+                    .map(|(&cell, &roll)| evaluate_one(cell, roll))
+                    .collect();
             }
         };
+        let mask = evaluator.in_constraint_batch_at_roll(
+            ephemeris,
+            &subset_ras,
+            &subset_decs,
+            Some(&indices),
+            EvaluationRoll::Sweep(roll),
+        )?;
         Ok(cells.iter().map(|&cell| mask[local_cells[cell]]).collect())
     }))
 }
@@ -349,12 +461,7 @@ pub fn optimum_rolls<T: ConstraintEvaluator + ?Sized>(
     if !has_optimum_rolls(evaluator, ephemeris)? {
         return Ok(Vec::new());
     }
-    let cell_ras: Vec<_> = cells.iter().map(|&(i, _)| ras[i]).collect();
-    let cell_decs: Vec<_> = cells.iter().map(|&(i, _)| decs[i]).collect();
-    let rows: Vec<_> = cells
-        .iter()
-        .map(|&(_, j)| time_indices.map_or(j, |idx| idx[j]))
-        .collect();
+    let (cell_ras, cell_decs, rows) = gather(ras, decs, time_indices, cells);
     evaluator.solar_optimal_sweep_rolls(ephemeris, &cell_ras, &cell_decs, &rows)
 }
 
@@ -390,10 +497,18 @@ pub fn sweep_chunks<'a>(
             continue;
         }
         for rolls in optimum_rolls(&cells)? {
-            for (&cell, roll) in cells.iter().zip(rolls) {
-                if result[cell] && !prepared.evaluate(&[cell], roll)?[0] {
-                    result[cell] = false;
-                }
+            let (active, angles): (Vec<_>, Vec<_>) = cells
+                .iter()
+                .copied()
+                .zip(rolls)
+                .filter(|&(cell, _)| result[cell])
+                .unzip();
+            if active.is_empty() {
+                break;
+            }
+            let mask = prepared.trial(&active, Rolls::Paired(&angles))?;
+            for (cell, violated) in active.into_iter().zip(mask) {
+                result[cell] = violated;
             }
         }
     }

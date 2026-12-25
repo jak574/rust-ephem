@@ -1457,8 +1457,8 @@ class RustConstraintMixin(BaseModel):
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
-                Only these rolls are tested: a band of valid rolls narrower than
-                the step can go unreported.
+                The sweep also tests the solar-optimal rolls of free solar
+                limits. An isolated valid roll gives a zero-width interval.
 
         Returns:
             List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
@@ -1468,7 +1468,7 @@ class RustConstraintMixin(BaseModel):
             raise ValueError("n_roll_samples must be a positive integer")
         return cast(
             list[tuple[float, float]],
-            self._get_cached_rust_constraint().roll_range(
+            self._resolve_evaluation_constraint(None).roll_range(
                 time, ephemeris, target_ra, target_dec, n_roll_samples
             ),
         )

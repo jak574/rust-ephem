@@ -1345,6 +1345,7 @@ class Constraint:
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+                The solar-optimal rolls of free solar limits are also tested.
 
         Returns:
             List of (min_deg, max_deg) tuples for each contiguous valid roll interval.

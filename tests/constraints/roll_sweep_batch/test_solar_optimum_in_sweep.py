@@ -331,3 +331,57 @@ def test_trees_without_a_solar_roll_limit_sweep_uniform_rolls_only(
     np.testing.assert_array_equal(
         constraint.in_constraint_elementwise(ephem, ras, decs, times=times), uniform
     )
+
+
+def test_roll_range_includes_isolated_optimum(ephem: re.FileEphemeris) -> None:
+    solar = SolarRollConstraint(tolerance_deg=0.0)
+    time = ephem.timestamp[0]
+    optimum = float(ephem.solar_optimal_roll(125.0, 10.0, time)[0])
+    assert optimum % 90.0 > 0.0
+    assert not solar.in_constraint(time, ephem, 125.0, 10.0, n_roll_samples=4)
+    assert solar.roll_range(time, ephem, 125.0, 10.0, n_roll_samples=4) == [
+        (optimum, optimum)
+    ]
+
+
+def test_free_offset_only_tests_uniform_rolls(ephem: re.FileEphemeris) -> None:
+    # A change in roll moves the line of sight as well as the panel. The
+    # optimum at a fixed pointing cannot be used as a spacecraft roll.
+    rule = narrow().boresight_offset(pitch_deg=25.0, yaw_deg=12.0)
+    time = ephem.timestamp[0]
+    ra, dec = 125.0, 10.0
+    assert all(
+        rule.in_constraint(time, ephem, ra, dec, target_roll=r)
+        for r in (0, 90, 180, 270)
+    )
+    assert rule.in_constraint(time, ephem, ra, dec, n_roll_samples=4)
+    assert rule.roll_range(time, ephem, ra, dec, n_roll_samples=4) == []
+    assert not rule.in_constraint(time, ephem, ra, dec, n_roll_samples=3600)
+
+
+def test_optimum_batches_match_individual_witnesses(
+    ephem: re.FileEphemeris, grid: tuple[Floats, Floats]
+) -> None:
+    from ..roll_offsets.test_roll_offsets import stray
+
+    # No uniform roll is inside the solar band. The stray light mask at
+    # the optimum decides which cells can be cleared.
+    ras, decs = grid
+    indices = [1, 17, 21, 33]
+    times = grid_times(indices)
+    rule = narrow() | stray()
+    ra = np.repeat(ras, len(times))
+    dec = np.repeat(decs, len(times))
+    stamps = np.tile(times, len(ras))
+    optimum = ephem.solar_optimal_roll(ra, dec, stamps)
+    assert np.all(np.abs((optimum + 45) % 90 - 45) > 0.2)
+    expected = rule.in_constraint_elementwise(
+        ephem, ra, dec, times=stamps, target_rolls=optimum.tolist()
+    )
+    swept = rule.evaluate_grid(ephem, ras, decs, indices=indices, n_roll_samples=4)
+    mask = rule.in_constraint_batch(
+        ephem, ras.tolist(), decs.tolist(), indices=indices, n_roll_samples=4
+    )
+    np.testing.assert_array_equal(mask.ravel(), expected)
+    np.testing.assert_array_equal(swept.constraint_array, mask)
+    assert not swept.component_violated["solar_roll"][~mask].any()

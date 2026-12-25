@@ -303,13 +303,22 @@ impl BoresightOffsetEvaluator {
             Some(idx) => idx.len(),
             None => ephemeris.get_times()?.len(),
         };
-        let sun = ephemeris.get_sun_positions()?;
-        let observer = ephemeris.get_gcrs_positions()?;
+        // A trial at a cell's solar optimum needs only its own row.
+        let (sun, observer) = match indices {
+            Some(_) => (
+                ephemeris.get_sun_positions_at_indices(indices)?,
+                ephemeris.get_gcrs_positions_at_indices(indices)?,
+            ),
+            None => (
+                ephemeris.get_sun_positions()?,
+                ephemeris.get_gcrs_positions()?,
+            ),
+        };
         let shape = (n_targets, n_times);
         let mut result = T::empty(shape);
         for j in 0..n_times {
             let t = indices.map_or(j, |idx| idx[j]);
-            let relative = std::array::from_fn(|k| sun[[t, k]] - observer[[t, k]]);
+            let relative = std::array::from_fn(|k| sun[[j, k]] - observer[[j, k]]);
             let block = column(relative, Some(&[t]))?;
             if n_times == 1 {
                 return Ok(block);
@@ -1262,7 +1271,21 @@ mod tests {
         evaluator
             .in_constraint_batch(&eph, &[66.0], &[-29.0], None)
             .unwrap();
-        assert_eq!(eph.full_grid_rows_read.load(Ordering::Relaxed), 3 * 32);
+        assert_eq!(eph.full_grid_rows_read.swap(0, Ordering::Relaxed), 3 * 32);
+
+        // Individual solar candidates must not copy either full array.
+        for index in [31, 4, 31] {
+            evaluator
+                .in_constraint_batch_with_causes(
+                    &eph,
+                    &[66.0],
+                    &[-29.0],
+                    Some(&[index]),
+                    Some(EvaluationRoll::Sweep(120.0)),
+                )
+                .unwrap();
+        }
+        assert_eq!(eph.full_grid_rows_read.load(Ordering::Relaxed), 0);
     }
 
     struct DummyLeaf;

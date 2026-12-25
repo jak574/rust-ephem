@@ -1192,6 +1192,13 @@ pub trait ConstraintEvaluator: Send + Sync {
         self.is_roll_dependent()
     }
 
+    /// Whether this leaf's paired fixed-roll mask also evaluates sweep
+    /// candidates and supplies its sole cause. Pinned leaves and wrappers
+    /// must preserve the distinction between fixed and swept attitudes.
+    fn paired_sweep_leaf(&self) -> bool {
+        false
+    }
+
     /// The spacecraft rolls (degrees) at which the free solar roll limits of
     /// this tree are at their optimum: one list per limit, with one roll per
     /// element (`ras[i]`, `decs[i]`, ephemeris row `rows[i]`). A sweep tests
@@ -1553,33 +1560,50 @@ pub fn sweep_rolls_with_attribution(
     }
 
     if let Some(violated) = violated.as_mut() {
-        let open: Vec<_> = settled
-            .indexed_iter()
-            .filter_map(|(cell, &settled)| (!settled).then_some(cell))
-            .collect();
-        let optimum_rolls = super::roll_sweep::optimum_rolls(
-            evaluator,
-            ephemeris,
-            target_ras,
-            target_decs,
-            time_indices,
-            &open,
-        )?;
-        for rolls in optimum_rolls {
-            for (&(i, j), roll) in open.iter().zip(rolls) {
-                if settled[[i, j]] {
+        use super::roll_sweep::{has_optimum_rolls, optimum_rolls, Trial, MAX_PREPARED_CELLS};
+        if has_optimum_rolls(evaluator, ephemeris)? {
+            let n_times = violated.ncols();
+            for start in (0..violated.len()).step_by(MAX_PREPARED_CELLS) {
+                let end = (start + MAX_PREPARED_CELLS).min(violated.len());
+                let open: Vec<_> = (start..end)
+                    .map(|index| (index / n_times, index % n_times))
+                    .filter(|&cell| violated[cell])
+                    .collect();
+                if open.is_empty() {
                     continue;
                 }
-                let step = prepared.as_ref().unwrap().evaluate_cell((i, j), roll)?;
-                let satisfied = !step.violated[[0, 0]];
-                let count = step.named.values().filter(|mask| mask[[0, 0]]).count();
-                if satisfied || count < best_violated_tags[[i, j]] {
-                    best_violated_tags[[i, j]] = count;
-                    settled[[i, j]] = satisfied;
-                    violated[[i, j]] &= !satisfied;
-                    for (key, mask) in &mut named {
-                        if let Some(step_mask) = step.named.get(key) {
-                            mask[[i, j]] = step_mask[[0, 0]];
+                for rolls in optimum_rolls(
+                    evaluator,
+                    ephemeris,
+                    target_ras,
+                    target_decs,
+                    time_indices,
+                    &open,
+                )? {
+                    let (cells, angles): (Vec<_>, Vec<_>) = open
+                        .iter()
+                        .copied()
+                        .zip(rolls)
+                        .filter(|&(cell, _)| violated[cell])
+                        .unzip();
+                    if cells.is_empty() {
+                        break;
+                    }
+                    let step = prepared
+                        .as_ref()
+                        .unwrap()
+                        .trial(Trial::Paired(&cells, &angles))?;
+                    for (k, &cell) in cells.iter().enumerate() {
+                        let satisfied = !step.violated[[k, 0]];
+                        let count = step.named.values().filter(|mask| mask[[k, 0]]).count();
+                        if satisfied || count < best_violated_tags[cell] {
+                            best_violated_tags[cell] = count;
+                            violated[cell] = !satisfied;
+                            for (key, mask) in &mut named {
+                                if let Some(step_mask) = step.named.get(key) {
+                                    mask[cell] = step_mask[[k, 0]];
+                                }
+                            }
                         }
                     }
                 }

@@ -934,7 +934,8 @@ Evaluation Methods
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
-      Only these rolls are tested: a band of valid rolls narrower than the step can go unreported.
+      The sweep also tests the solar-optimal rolls of free solar limits.
+      An isolated valid roll gives a zero-width interval.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -3109,7 +3110,8 @@ take a ``datetime`` only.
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
-      Only these rolls are tested: a band of valid rolls narrower than the step can go unreported.
+      The sweep also tests the solar-optimal rolls of free solar limits.
+      An isolated valid roll gives a zero-width interval.
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
@@ -3673,7 +3675,8 @@ satisfied if any uniform roll or any of those optimum rolls satisfies the
 whole tree. Every method that sweeps does this: ``evaluate``,
 ``evaluate_batch``, ``in_constraint``, ``in_constraint_batch``,
 ``in_constraint_elementwise``, ``evaluate_elementwise``, ``evaluate_grid``,
-``violated_count``, ``visibility_windows``, ``route_around`` and
+``violated_count``, ``visibility_windows``, ``evaluate_moving_body``, ``roll_range``,
+``route_around`` and
 ``instantaneous_field_of_regard``.
 
 A limit wrapped in a ``.boresight_offset(...)`` that only turns it about the

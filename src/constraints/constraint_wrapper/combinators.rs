@@ -497,15 +497,15 @@ fn prepare_children_with_causes<'a>(
         .map(|child| roll_sweep::prepare_with_causes(&**child, ephemeris, ras, decs, indices))
         .collect::<PyResult<Vec<_>>>()?;
     Ok(roll_sweep::PreparedAttributedRollEvaluator::new(
-        move |cell, roll| {
-            let shape = cell.map_or((ras.len(), n_times), |_| (1, 1));
+        move |trial| {
+            let shape = match trial {
+                roll_sweep::Trial::Uniform(_) => (ras.len(), n_times),
+                roll_sweep::Trial::Paired(cells, _) => (cells.len(), 1),
+            };
             let mut counts = Array2::zeros(shape);
             let mut named = HashMap::new();
             for child in &prepared {
-                let result = match cell {
-                    Some(cell) => child.evaluate_cell(cell, roll)?,
-                    None => child.evaluate(roll)?,
-                };
+                let result = child.trial(trial)?;
                 counts.zip_mut_with(&result.violated, |count, &v| *count += usize::from(v));
                 for (key, mask) in sorted_entries(result.named) {
                     insert_no_collision(&mut named, key, mask);
@@ -532,10 +532,10 @@ fn prepare_children<'a>(
         .iter()
         .map(|child| roll_sweep::prepare(&**child, ephemeris, ras, decs, time_indices, cells))
         .collect::<PyResult<_>>()?;
-    Ok(PreparedRollEvaluator::new(move |cells, roll| {
+    Ok(PreparedRollEvaluator::batched(move |cells, roll| {
         let mut counts = vec![0; cells.len()];
         for child in &prepared {
-            for (count, violated) in counts.iter_mut().zip(child.evaluate(cells, roll)?) {
+            for (count, violated) in counts.iter_mut().zip(child.trial(cells, roll)?) {
                 *count += usize::from(violated);
             }
         }
@@ -610,10 +610,10 @@ fn sweep_combination(
             .iter()
             .map(|child| roll_sweep::prepare(*child, ephemeris, ras, decs, time_indices, cells))
             .collect::<PyResult<_>>()?;
-        Ok(PreparedRollEvaluator::new(move |cells, roll| {
+        Ok(PreparedRollEvaluator::batched(move |cells, roll| {
             let mut result = vec![is_and; cells.len()];
             for child in &prepared {
-                for (v, b) in result.iter_mut().zip(child.evaluate(cells, roll)?) {
+                for (v, b) in result.iter_mut().zip(child.trial(cells, roll)?) {
                     *v = if is_and { *v && b } else { *v || b };
                 }
             }
@@ -2178,11 +2178,8 @@ impl ConstraintEvaluator for NotEvaluator {
         let inner =
             roll_sweep::prepare_with_causes(&*self.constraint, ephemeris, ras, decs, indices)?;
         Ok(Some(roll_sweep::PreparedAttributedRollEvaluator::new(
-            move |cell, roll| {
-                let inner = match cell {
-                    Some(cell) => inner.evaluate_cell(cell, roll)?,
-                    None => inner.evaluate(roll)?,
-                };
+            move |trial| {
+                let inner = inner.trial(trial)?;
                 Ok(BatchWithCauses {
                     violated: inner.violated.mapv(|v| !v),
                     named: inner
@@ -2255,12 +2252,8 @@ impl ConstraintEvaluator for NotEvaluator {
             time_indices,
             cells,
         )?;
-        Ok(Some(PreparedRollEvaluator::new(move |cells, roll| {
-            Ok(child
-                .evaluate(cells, roll)?
-                .into_iter()
-                .map(|v| !v)
-                .collect())
+        Ok(Some(PreparedRollEvaluator::batched(move |cells, roll| {
+            Ok(child.trial(cells, roll)?.into_iter().map(|v| !v).collect())
         })))
     }
 
