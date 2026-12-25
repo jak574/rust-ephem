@@ -743,10 +743,7 @@ pub(super) fn parse_constraint_json(
     let spec: ConstraintSpec = serde_json::from_value(value.clone()).map_err(|e| {
         pyo3::exceptions::PyValueError::new_err(format!("Invalid constraint JSON: {e}"))
     })?;
-    let evaluator = spec.into_evaluator()?;
-    // Reject names that cannot be reported before the constraint is used.
-    super::names::CauseNames::new(value, &evaluator.cause_tags())?;
-    Ok(evaluator)
+    spec.into_evaluator()
 }
 
 #[cfg(test)]

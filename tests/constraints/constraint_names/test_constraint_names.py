@@ -605,3 +605,30 @@ def test_names_that_cannot_be_reported_are_rejected(
     for evaluate in evaluations:
         with pytest.raises(ValueError, match=message):
             evaluate()
+
+
+def test_toml_repeated_wrapper_does_not_name_its_child(ephem: TLEEphemeris) -> None:
+    text = HAND_WRITTEN.replace(
+        "anti_sun & sun_2 & telescope & (earth | earth)", "telescope & ~telescope"
+    )
+    tree = parse_constraint_toml(text)
+    assert "finder" not in tree.model_dump_json()
+    assert tree.evaluate_grid(ephem, [RA], [DEC]).component_order == [
+        "moon",
+        "not.moon",
+    ]
+
+
+def test_toml_unused_wrapper_does_not_count_as_a_use(ephem: TLEEphemeris) -> None:
+    text = HAND_WRITTEN.replace(
+        "anti_sun & sun_2 & telescope & (earth | earth)", "finder"
+    )
+    tree = parse_constraint_toml(text)
+    assert tree.evaluate_grid(ephem, [RA], [DEC]).component_order == ["finder"]
+
+
+def test_escaped_name_key_is_reported(ephem: TLEEphemeris) -> None:
+    tree = Constraint.from_json(
+        r'{"type":"sun","min_angle":45.0,"n\u0061me":"keepout"}'
+    )
+    assert tree.evaluate_grid(ephem, [RA], [DEC]).component_order == ["keepout"]

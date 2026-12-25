@@ -1097,7 +1097,7 @@ impl PyConstraint {
         // `violation_array` above.
         let mut component_violated = Self::extract_target_row(&swept.named, 0);
         let mut cause_value_keys = Self::cause_value_keys_for(evaluator, ephemeris)?;
-        self.cause_names()?
+        self.cause_names
             .apply(&mut component_violated, &mut values, &mut cause_value_keys)?;
 
         Ok(ConstraintResult::new(
@@ -1218,7 +1218,7 @@ impl PyConstraint {
                 target_roll,
             )?
         };
-        self.cause_names()?.apply(
+        self.cause_names.apply(
             &mut grid.named,
             &mut grid.values,
             std::sync::Arc::make_mut(&mut grid.cause_value_keys),
@@ -1298,6 +1298,7 @@ mod tests {
                     cells: AtomicUsize::new(0),
                 }),
                 config_json: String::new(),
+                cause_names: Default::default(),
             };
             let view = SampledEphemeris::new(&source, times, &locations).unwrap();
             let mask = constraint

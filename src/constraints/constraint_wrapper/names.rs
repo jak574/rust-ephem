@@ -4,17 +4,6 @@ use pyo3::PyResult;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// Whether the JSON text gives any constraint a name: a `"name"` key with a
-/// string value. Lets an unnamed tree skip parsing its configuration.
-pub(super) fn has_names(json: &str) -> bool {
-    json.match_indices("\"name\"").any(|(at, key)| {
-        json[at + key.len()..]
-            .trim_start()
-            .strip_prefix(':')
-            .is_some_and(|value| value.trim_start().starts_with('"'))
-    })
-}
-
 /// A name is letters, digits and underscores and does not start with a digit,
 /// so it cannot be read as a `not.` prefix or a value-key path.
 fn validate_name(name: &str) -> PyResult<&str> {
@@ -89,6 +78,7 @@ fn collect_names(node: &Value, names: &mut Vec<Option<String>>) -> PyResult<()> 
 }
 
 /// The cause tags that names replace: type-derived tag -> reported tag.
+#[derive(Default)]
 pub(super) struct CauseNames(HashMap<String, String>);
 
 impl CauseNames {
@@ -224,13 +214,5 @@ mod tests {
         assert!(tags(named_and, &["sun"]).is_err());
         let named_twice = json!({"type": "not", "name": "n", "constraint": sun("a")});
         assert!(tags(named_twice, &["not.sun"]).is_err());
-    }
-
-    #[test]
-    fn only_a_name_with_a_string_value_is_detected() {
-        assert!(has_names(r#"{"type": "sun", "name": "a"}"#));
-        assert!(has_names(r#"{"type":"sun","name":"a"}"#));
-        assert!(!has_names(r#"{"type": "sun", "name": null}"#));
-        assert!(!has_names(r#"{"type": "body", "body": "name"}"#));
     }
 }
