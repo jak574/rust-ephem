@@ -113,6 +113,24 @@ impl SampledEvaluator {
 }
 
 impl ConstraintEvaluator for SampledEvaluator {
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        let times = ephemeris.get_times_at_indices(indices)?;
+        let samples = &self.config.times;
+        if times
+            .iter()
+            .any(|t| t < &samples[0] || t > &samples[samples.len() - 1])
+        {
+            // Reuse the leaf's detailed diagnostic only on the error path.
+            self.flags(&times)
+                .map_err(pyo3::exceptions::PyValueError::new_err)?;
+        }
+        Ok(())
+    }
+
     fn is_target_dependent(&self) -> bool {
         false
     }

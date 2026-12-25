@@ -953,7 +953,7 @@ Evaluation Methods
       for lo, hi in ranges:
           print(f"Valid rolls: {lo:.1f}° – {hi:.1f}°")
 
-.. py:method:: Constraint.instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: Constraint.instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, *, target_roll=None)
 
    Compute instantaneous field of regard in steradians.
 
@@ -962,6 +962,7 @@ Evaluation Methods
    :type time: datetime or None
    :param index: Optional ephemeris index to evaluate
    :type index: int or None
+   :param target_roll: Optional fixed spacecraft roll in degrees.
    :param int n_points: Number of Fibonacci-sphere sky samples (default :data:`DEFAULT_N_POINTS`)
    :param int n_roll_samples: Spacecraft roll angles to sweep when computing FoR over all
       roll states for boresight-offset constraints with non-zero pitch/yaw
@@ -1853,8 +1854,8 @@ constraint, instead of being combined with the result by hand.
 
 .. py:class:: SampledConstraint(times, violated)
 
-   :param list times: Sample times, timezone-aware and strictly increasing (at least one)
-   :param list violated: Whether the constraint is violated from each sample time until the next, one per time
+   :param times: Strictly increasing aware datetimes or NumPy datetime64 values (UTC), at least one
+   :param violated: One boolean per time. True means violated until the next sample.
 
    **Attributes:**
 
@@ -1893,9 +1894,12 @@ coincide with the sample times, and a change of flag takes effect at the first
 evaluated time at or after its sample.
 
 **Outside the samples.** A time before the first sample or after the last has
-no flag: evaluating one raises ``ValueError`` naming the times that are not
-covered, rather than extending the first or last flag. The last sample holds at
-its own time only, so end the samples at or after the last evaluated time.
+no flag. The evaluator checks coverage before it skips any branch of a
+combination and raises ``ValueError`` for uncovered times. The last sample
+holds at its own time only. Store a sample at or after the last evaluation.
+
+The model stores times and flags as immutable tuples. To change the schedule,
+create a new ``SampledConstraint``.
 
 **Target and roll.** The constraint depends only on time. It is the same for
 every target and at every spacecraft roll, it is not changed by a

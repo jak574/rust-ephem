@@ -116,6 +116,7 @@ impl PyConstraint {
         }
         self.with_ephemeris(ephemeris, |eph| {
             let index = super::route::sample_index(eph, time.as_ref(), index)?;
+            self.evaluator.validate_time_coverage(eph, Some(&[index]))?;
             if apparent {
                 // Route in the sky the observer sees: the end points are taken
                 // to their proper directions, the bodies of the view are
@@ -2080,6 +2081,7 @@ impl PyConstraint {
     ///     ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
     ///     time (datetime, optional): Specific timestamp to evaluate (must exist in ephemeris)
     ///     index (int, optional): Specific time index to evaluate
+    ///     target_roll (float, optional): Fixed spacecraft roll in degrees.
     ///     n_points (int, optional): Number of sky samples (Fibonacci sphere). Default 20000.
     ///     n_roll_samples (int, optional): Number of spacecraft roll angles to sweep when
     ///         computing FoR over all roll states.  Each angle is spaced uniformly over
@@ -2095,7 +2097,7 @@ impl PyConstraint {
     ///     - Spacecraft-roll sweeps scale with ``n_roll_samples``; each additional roll sample
     ///       increases evaluation time proportionally.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, *, target_roll=None))]
     fn instantaneous_field_of_regard(
         &self,
         py: Python,
@@ -2105,7 +2107,11 @@ impl PyConstraint {
         n_points: usize,
         n_roll_samples: usize,
         apparent: bool,
+        target_roll: Option<f64>,
     ) -> PyResult<f64> {
+        if let Some(roll) = target_roll {
+            Self::validate_target_roll(roll)?;
+        }
         instantaneous_field_of_regard_impl(
             py,
             ephemeris,
@@ -2114,6 +2120,7 @@ impl PyConstraint {
             n_points,
             n_roll_samples,
             apparent,
+            target_roll,
             &*self.evaluator,
             |bound, t| self.parse_times_to_indices(bound, t),
         )
@@ -2417,6 +2424,8 @@ impl PyConstraint {
     ///     body (str, optional): Body identifier (NAIF ID or name like "Jupiter", "90004910")
     ///     use_horizons (bool): If True, query JPL Horizons for body positions (default: False)
     ///     spice_kernel (str, optional): SPICE kernel specification for body lookup
+    ///     target_roll (float, optional): One fixed roll for the entire track.
+    ///         Cannot be combined with ``target_rolls``.
     ///     target_rolls (list[float | None], optional): Spacecraft roll in degrees of
     ///         each sample of the track; ``None`` entries (or ``target_rolls=None``)
     ///         sweep ``n_roll_samples`` rolls for roll-dependent constraints, exactly
@@ -2440,7 +2449,7 @@ impl PyConstraint {
     ///     >>> # Using explicit coordinates for a comet
     ///     >>> result = constraint.evaluate_moving_body(ephem, target_ras=ras, target_decs=decs)
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES))]
+    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, *, target_roll=None))]
     fn evaluate_moving_body(
         &self,
         py: Python,
@@ -2454,7 +2463,16 @@ impl PyConstraint {
         apparent: bool,
         target_rolls: Option<Vec<Option<f64>>>,
         n_roll_samples: usize,
+        target_roll: Option<f64>,
     ) -> PyResult<MovingBodyResult> {
+        if let Some(roll) = target_roll {
+            if target_rolls.is_some() {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Cannot specify both 'target_roll' and 'target_rolls'",
+                ));
+            }
+            Self::validate_target_roll(roll)?;
+        }
         Self::validate_n_roll_samples(n_roll_samples)?;
         let bound = ephemeris.bind(py);
         let all_times = self.with_ephemeris(bound, |ephem| ephem.get_times())?;
@@ -2566,6 +2584,11 @@ impl PyConstraint {
                 .flatten()
                 .try_for_each(|&roll| Self::validate_target_roll(roll))?;
         }
+        // A scalar roll overrides the same leaves as a per-sample roll.
+        // Keep the cached evaluator, including any long sample series.
+        let target_rolls = target_roll
+            .map(|roll| vec![Some(roll); ras.len()])
+            .or(target_rolls);
         // The roll semantics of `evaluate_elementwise`: a sample without a roll
         // on a roll-dependent tree is violated only if it is at every roll.
         let evaluate = |ephem: &dyn EphemerisBase, ras: &[f64], decs: &[f64], rows: &[usize]| {
@@ -2583,6 +2606,8 @@ impl PyConstraint {
         let timestamps =
             track_times.unwrap_or_else(|| indices.iter().map(|&i| all_times[i]).collect());
         let evaluation = self.with_ephemeris(bound, |ephem| {
+            self.evaluator
+                .validate_time_coverage(ephem, Some(&indices))?;
             if !apparent {
                 return evaluate(ephem, &ras, &decs, &indices);
             }
@@ -2614,13 +2639,13 @@ impl PyConstraint {
                     if evaluation.violated[i] { 1.0 } else { 0.0 },
                 )
             },
-            |_i, _is_open| self.evaluator.name(),
+            |_i, _is_open| self.evaluator.name_at_roll(target_roll),
         );
         let all_satisfied = !evaluation.violated.iter().any(|&v| v);
         Ok(MovingBodyResult::new(
             violations,
             all_satisfied,
-            self.evaluator.name(),
+            self.evaluator.name_at_roll(target_roll),
             timestamps,
             ras,
             decs,

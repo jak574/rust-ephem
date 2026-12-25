@@ -1356,6 +1356,8 @@ class Constraint:
         n_points: int = DEFAULT_N_POINTS,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        *,
+        target_roll: float | None = None,
     ) -> float:
         """Compute instantaneous visible solid angle in steradians.
 
@@ -1380,6 +1382,8 @@ class Constraint:
         apparent: bool = False,
         target_rolls: list[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        *,
+        target_roll: float | None = None,
     ) -> MovingBodyResult:
         """
         Evaluate constraint for a moving body (varying RA/Dec over time).
@@ -1400,6 +1404,7 @@ class Constraint:
             body: Body identifier (NAIF ID or name like "Jupiter", "90004910")
             use_horizons: If True, query JPL Horizons for body positions (default: False)
             spice_kernel: Path or URL to a SPICE kernel file for body positions.
+            target_roll: A single fixed roll for the track, exclusive with target_rolls.
             target_rolls: Spacecraft roll in degrees of each sample of the track;
                 ``None`` entries (or ``target_rolls=None``) sweep ``n_roll_samples``
                 rolls for roll-dependent constraints, as in ``evaluate_elementwise``.

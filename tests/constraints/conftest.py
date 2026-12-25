@@ -214,6 +214,8 @@ class DummyConstraintBackend:
         apparent: bool = False,
         target_rolls: object = None,
         n_roll_samples: object = None,
+        *,
+        target_roll: float | None = None,
     ) -> DummyRustResult:
         self.evaluate_moving_body_calls.append(
             (ephemeris, ras, decs, times, body, use_horizons, spice_kernel)

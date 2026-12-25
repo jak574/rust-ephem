@@ -576,17 +576,6 @@ class RustConstraintMixin(BaseModel):
             self._rust_sweep_constraint = self._to_rust_constraint(sweep_roll=True)
         return self._rust_sweep_constraint
 
-    def _resolve_rust_constraint(
-        self,
-        target_roll: float | None,
-    ) -> Any:
-        """Use cached backend unless evaluation-time roll is explicitly provided."""
-        if target_roll is None:
-            return self._get_cached_rust_constraint()
-        return self._to_rust_constraint(
-            target_roll=target_roll,
-        )
-
     def _resolve_evaluation_constraint(self, target_roll: float | None) -> Any:
         """Pick the Rust backend constraint matching this call's roll semantics.
 
@@ -677,28 +666,22 @@ class RustConstraintMixin(BaseModel):
         return _native_constraint(json.dumps(config))
 
     def _is_roll_dependent(self) -> bool:
-        """Return True if this constraint tree has a boresight offset with non-zero pitch/yaw."""
-        config = self.model_dump(mode="json")
-
-        def check(node: Any) -> bool:
-            if not isinstance(node, dict):
-                return False
-            node_type = node.get("type")
-            if node_type == "solar_roll":
-                return True
-            if node_type == "boresight_offset":
-                pitch = float(node.get("pitch_deg", 0.0) or 0.0)
-                yaw = float(node.get("yaw_deg", 0.0) or 0.0)
-                if abs(pitch) > 1.0e-12 or abs(yaw) > 1.0e-12:
-                    return True
-                return check(node.get("constraint"))
-            if node_type in {"and", "or", "xor", "at_least"}:
-                return any(check(c) for c in node.get("constraints", []))
-            if node_type == "not":
-                return bool(check(node.get("constraint")))
-            return False
-
-        return check(config)
+        """Inspect the tree without serializing sample arrays or catalogues."""
+        if isinstance(self, SolarRollConstraint):
+            return True
+        if isinstance(self, BoresightOffsetConstraint):
+            return (
+                abs(self.pitch_deg) > 1e-12
+                or abs(self.yaw_deg) > 1e-12
+                or self.constraint._is_roll_dependent()
+            )
+        if isinstance(
+            self, (AndConstraint, OrConstraint, XorConstraint, AtLeastConstraint)
+        ):
+            return any(c._is_roll_dependent() for c in self.constraints)
+        if isinstance(self, NotConstraint):
+            return self.constraint._is_roll_dependent()
+        return False
 
     def evaluate(
         self,
@@ -1571,12 +1554,7 @@ class RustConstraintMixin(BaseModel):
         Raises:
             ValueError: If exactly one of time/index is not provided
         """
-        if target_roll is None:
-            rust_constraint_any = cast(Any, self._get_cached_sweep_constraint())
-        else:
-            rust_constraint_any = cast(
-                Any, self._resolve_rust_constraint(target_roll=target_roll)
-            )
+        rust_constraint_any = self._resolve_evaluation_constraint(target_roll)
         return float(
             rust_constraint_any.instantaneous_field_of_regard(
                 ephemeris,
@@ -1584,6 +1562,7 @@ class RustConstraintMixin(BaseModel):
                 index=index,
                 n_points=n_points,
                 n_roll_samples=n_roll_samples,
+                target_roll=target_roll,
                 apparent=apparent,
             )
         )
@@ -1676,7 +1655,7 @@ class RustConstraintMixin(BaseModel):
         elif target_rolls is not None:
             raise ValueError("Cannot specify both 'target_roll' and 'target_rolls'")
         else:
-            rust_constraint = self._resolve_rust_constraint(target_roll=target_roll)
+            rust_constraint = self._get_cached_rust_constraint()
 
         # Convert array-like to lists of floats if needed
         ras_list: list[float] | None = None
@@ -1697,6 +1676,7 @@ class RustConstraintMixin(BaseModel):
             use_horizons,
             spice_kernel,
             apparent,
+            target_roll=target_roll,
             target_rolls=rolls,
             n_roll_samples=n_roll_samples,
         )
@@ -2785,7 +2765,10 @@ class SampledConstraint(RustConstraintMixin):
     **Outside the samples.** A time before the first sample or after the last
     has no flag, and evaluating one raises ``ValueError`` naming it. The last
     sample holds at its own time only, so end the samples at or after the
-    last evaluated time.
+    last evaluated time. Coverage is checked before short-circuiting a tree.
+
+    Sample times and flags are immutable tuples. Construct a new constraint
+    to change the schedule. NumPy datetime64 values are read as UTC.
 
     The constraint depends only on time: it is the same for every target and
     at every spacecraft roll, and a boresight offset does not change it. It
@@ -2799,16 +2782,50 @@ class SampledConstraint(RustConstraintMixin):
     """
 
     type: Literal["sampled"] = "sampled"
-    times: list[AwareDatetime] = Field(
+    times: tuple[AwareDatetime, ...] = Field(
         ...,
+        frozen=True,
         min_length=1,
         description="Sample times, timezone-aware and strictly increasing",
     )
-    violated: list[bool] = Field(
+    violated: tuple[bool, ...] = Field(
         ...,
+        frozen=True,
         description="Whether the constraint is violated from each sample time "
         "until the next, one per time",
     )
+
+    @field_validator("times", mode="before")
+    @classmethod
+    def _sample_times(cls, values: Any) -> list[datetime | str]:
+        if not isinstance(values, (list, tuple, np.ndarray)) or (
+            isinstance(values, np.ndarray) and values.ndim != 1
+        ):
+            raise ValueError("times must be a one-dimensional sequence")
+        times: list[datetime | str] = []
+        for value in values:
+            if isinstance(value, np.datetime64):
+                if np.isnat(value):
+                    raise ValueError("times cannot contain NaT")
+                value = str(np.datetime_as_string(value, unit="us", timezone="UTC"))
+            if isinstance(value, datetime) or (
+                isinstance(value, str) and "T" in value.upper()
+            ):
+                times.append(value)
+            else:
+                raise ValueError("times must contain datetimes or ISO timestamps")
+        return times
+
+    @field_validator("violated", mode="before")
+    @classmethod
+    def _sample_flags(cls, values: Any) -> list[bool]:
+        if (
+            not isinstance(values, (list, tuple, np.ndarray))
+            or (isinstance(values, np.ndarray) and values.ndim != 1)
+            or not all(isinstance(v, (bool, np.bool_)) for v in values)
+        ):
+            raise ValueError("violated must contain only booleans")
+        return [bool(v) for v in values]
 
     @model_validator(mode="after")
     def validate_samples(self) -> SampledConstraint:

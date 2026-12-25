@@ -849,6 +849,16 @@ pub trait ConstraintEvaluator: Send + Sync {
         Ok(None)
     }
 
+    /// Validate caller-supplied time coverage before mask evaluation can
+    /// short-circuit a subtree or discard already decided cells.
+    fn validate_time_coverage(
+        &self,
+        _ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        _indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        Ok(())
+    }
+
     /// Whether changing the pointing can change the violation mask. The router
     /// evaluates time-only trees once because a waypoint cannot clear them.
     fn is_target_dependent(&self) -> bool {

@@ -127,11 +127,38 @@ def _visible_runs(
 
 
 class TestValidation:
+    def test_numpy_samples_are_immutable_utc(self) -> None:
+        times = np.array(
+            ["2024-01-01T00:00", "2024-01-01T01:00"], dtype="datetime64[ns]"
+        )
+        flags = np.array([True, False])
+        sampled = SampledConstraint(times=times, violated=flags)
+        flags[0] = False
+        assert sampled.times == (MONTH_START, MONTH_START + HOUR)
+        assert sampled.violated == (True, False)
+        with pytest.raises(TypeError):
+            cast(Any, sampled.violated)[0] = False
+        with pytest.raises(ValidationError):
+            sampled.times = (MONTH_START,)
+
+    @pytest.mark.parametrize(
+        "time, flag",
+        [
+            (1704067200, False),
+            (np.datetime64("NaT", "us"), False),
+            (MONTH_START, "yes"),
+            (MONTH_START, 1),
+        ],
+    )
+    def test_no_implicit_coercion(self, time: Any, flag: Any) -> None:
+        with pytest.raises(ValidationError):
+            SampledConstraint(times=[time], violated=[flag])
+
     def test_fields(self) -> None:
         constraint = _month_block()
         assert constraint.type == "sampled"
         assert constraint.times[1] == BLOCK_START
-        assert constraint.violated == [False, True, False, False]
+        assert constraint.violated == (False, True, False, False)
 
     @pytest.mark.parametrize(
         "times, violated",
@@ -252,6 +279,24 @@ class TestStepSemantics:
 
 
 class TestUncoveredTimes:
+    def test_expensive_branch_cannot_hide_missing_samples(
+        self, orbit: rust_ephem.TLEEphemeris
+    ) -> None:
+        from ..roll_offsets.test_roll_offsets import stray
+
+        short = SampledConstraint(times=[ORBIT_START], violated=[False])
+        always = SunConstraint(min_angle=180.0)
+        tree = always | (short & stray())
+        with pytest.raises(ValueError, match="60 of 61 evaluated times"):
+            tree.in_constraint_batch(orbit, [10.0], [20.0])
+        with pytest.raises(ValueError, match="outside the sampled span"):
+            tree.in_constraint_elementwise(
+                orbit, [10.0], [20.0], times=[ORBIT_START + MINUTE]
+            )
+        with pytest.raises(ValueError, match="outside the sampled span"):
+            tree.evaluate_grid(orbit, [10.0], [20.0])
+        assert tree.in_constraint_batch(orbit, [10.0], [20.0], indices=[0]).all()
+
     def test_time_after_the_last_sample_raises(
         self, orbit: rust_ephem.TLEEphemeris
     ) -> None:
@@ -611,3 +656,41 @@ class TestSerialization:
     def test_toml_round_trip(self) -> None:
         for tree in self._trees():
             assert parse_constraint_toml(tree.to_toml()) == tree
+
+
+@pytest.mark.parametrize("apparent", [False, True])
+def test_mixed_tree_reuses_samples_at_different_rolls(
+    orbit: rust_ephem.TLEEphemeris, monkeypatch: pytest.MonkeyPatch, apparent: bool
+) -> None:
+    """Scalar rolls use the cached backend even when another leaf rotates."""
+    tree = _orbit_steps() | SolarRollConstraint(tolerance_deg=35, roll_deg=18)
+    ras, decs = [15.0, 123.0, 200.0], [15.0, -23.0, 0.0]
+    times = list(orbit.timestamp[:3])
+    sky: dict[str, Any] = {"index": 0, "n_points": 256, "apparent": apparent}
+    fixed = cast(Any, tree)._to_rust_constraint(target_roll=78.0)
+    expected_sky = fixed.instantaneous_field_of_regard(orbit, **sky)
+    expected_track = fixed.evaluate_moving_body(
+        orbit, ras, decs, times, apparent=apparent
+    )
+    # Populate the fixed and free caches before forbidding any serialization.
+    tree.evaluate(orbit, 15.0, 15.0, target_roll=12.0)
+    tree.evaluate(orbit, 15.0, 15.0, n_roll_samples=4)
+
+    def unexpected_serialization(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("cached sample arrays were serialized again")
+
+    monkeypatch.setattr(RustConstraintMixin, "model_dump", unexpected_serialization)
+    monkeypatch.setattr(
+        RustConstraintMixin, "model_dump_json", unexpected_serialization
+    )
+    tree.in_constraint_batch(orbit, ras, decs, n_roll_samples=4)
+    assert tree.instantaneous_field_of_regard(
+        orbit, target_roll=78.0, **sky
+    ) == pytest.approx(expected_sky)
+    track = tree.evaluate_moving_body(
+        orbit, ras, decs, times, target_roll=78.0, apparent=apparent
+    )
+    np.testing.assert_array_equal(
+        track.constraint_array, expected_track.constraint_array
+    )
+    assert track.constraint_name == expected_track.constraint_name
