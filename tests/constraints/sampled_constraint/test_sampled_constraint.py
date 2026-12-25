@@ -576,6 +576,37 @@ class TestRoll:
         assert roll.roll_range(blocked_time, orbit, 10.0, 20.0)
         assert tree.roll_range(blocked_time, orbit, 10.0, 20.0) == []
 
+    def test_sweep_retains_the_first_clear_or_least_blocked_causes(
+        self, orbit: rust_ephem.TLEEphemeris
+    ) -> None:
+        # One of the 15-degree steps always satisfies this solar limit.
+        roll = SolarRollConstraint(tolerance_deg=10.0)
+        schedule = _orbit_steps()
+        ras, decs = [10.0, 100.0], [20.0, -30.0]
+        flags = schedule.in_constraint_batch(orbit, ras, decs)
+        first = roll.in_constraint_batch(orbit, ras, decs, target_rolls=[0.0, 0.0])
+        assert (first & ~flags).any() and (first & flags).any()
+
+        # OR stays blocked during the schedule. Its best witness still
+        # clears the solar limit, leaving only the schedule as a cause.
+        either = (roll | schedule).evaluate_grid(
+            orbit, ras, decs, n_roll_samples=_N_ROLL_SAMPLES
+        )
+        np.testing.assert_array_equal(either.constraint_array, flags)
+        np.testing.assert_array_equal(either.component_violated["sampled"], flags)
+        assert not either.component_violated["solar_roll"].any()
+
+        # AND clears on the first roll outside the schedule. An even
+        # better later roll must not replace that first witness.
+        both = (roll & schedule).evaluate_grid(
+            orbit, ras, decs, n_roll_samples=_N_ROLL_SAMPLES
+        )
+        assert not both.constraint_array.any()
+        np.testing.assert_array_equal(both.component_violated["sampled"], flags)
+        np.testing.assert_array_equal(
+            both.component_violated["solar_roll"], first & ~flags
+        )
+
     def test_free_roll_sweep_with_a_boresight_offset(
         self, orbit: rust_ephem.TLEEphemeris
     ) -> None:
