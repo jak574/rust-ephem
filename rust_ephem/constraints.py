@@ -2834,9 +2834,7 @@ class SolarRollConstraint(RustConstraintMixin):
     to the others.  On its own it is then violated only where no sampled roll
     lies within ``tolerance_deg`` of the optimal roll, which at the default 1°
     sampling needs a tolerance below 0.5°.
-    :meth:`~RustConstraintMixin.evaluate_moving_body` does not sweep: without a
-    ``target_roll`` it reports this constraint as not violated.  Use
-    :meth:`~RustConstraintMixin.roll_range` to obtain the valid roll windows
+    Use :meth:`~RustConstraintMixin.roll_range` to obtain the valid roll windows
     for a given pointing.
 
     Attributes:

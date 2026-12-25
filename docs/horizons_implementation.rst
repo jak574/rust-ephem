@@ -86,11 +86,10 @@ Main body lookup function:
         use_horizons: bool,
     ) -> Result<Array2<f64>, String>
 
-Flow:
-1. Parse body_identifier as an integer NAIF ID or a known body name
-2. Call ``calculate_body_positions_spice_result()`` (SPICE lookup)
-3. If fails AND use_horizons=true:
-   - Call ``query_horizons_body()``, which returns geocentric states
+1. Parse ``body_identifier`` as an integer NAIF ID or a known body name.
+2. Call ``calculate_body_positions_spice_result()`` to look up the body in SPICE.
+3. If the lookup fails and ``use_horizons=True``, call ``query_horizons_body()``
+   to obtain geocentric states.
 
 **src/ephemeris/ephemeris_common.rs** (Updated)
 
@@ -112,7 +111,7 @@ Trait definitions and implementations:
 
 **src/ephemeris/tle_ephemeris.rs** etc (Updated)
 
-All four ephemeris types updated:
+All six ephemeris types expose this binding.
 
 .. code-block:: rust
 
@@ -123,6 +122,8 @@ All four ephemeris types updated:
 - SPICEEphemeris
 - GroundEphemeris
 - OEMEphemeris (CCSDS)
+- FileEphemeris
+- ParquetEphemeris
 
 **rust_ephem/constraints.py** (Updated)
 
@@ -142,6 +143,8 @@ Python constraint system - every constraint (``RustConstraintMixin``) has an ``e
             spice_kernel: str | None = None,
             target_roll: float | None = None,
             apparent: bool = False,
+            target_rolls: Sequence[float | None] | None = None,
+            n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         ) -> MovingVisibilityResult:
 
 Dependencies
@@ -196,24 +199,11 @@ do (under 0.01 mas for the planets, about 1 mas for the Moon).
 Error Handling
 ~~~~~~~~~~~~~~
 
-The implementation handles several error cases:
-
-.. code-block:: rust
-
-    // Empty time array
-    if times.is_empty() {
-        return Err("No times provided for Horizons query".to_string());
-    }
-
-    // Error reported by Horizons
-    if body.contains("ERROR") || body.contains("error") {
-        return Err("Horizons returned error".to_string());
-    }
-
-    // Empty response
-    if data_lines.is_empty() {
-        return Err("No ephemeris data found in Horizons response".to_string());
-    }
+Both query paths reject an empty time array. The response parser reads
+rows between ``$$SOE`` and ``$$EOE``. If there are no rows, it reports the
+Horizons diagnostic when present or a missing-data error otherwise.
+For apparent positions, sampling outside the returned table raises a
+coverage error. The retry described above only adjusts the request start.
 
 Testing
 -------
@@ -326,19 +316,9 @@ Horizons integration works seamlessly with all constraint types:
 
     result = constraint.evaluate_moving_body(
         ephemeris=ephem,
-        body="99942",
+        body="2099942",
         use_horizons=True
     )
-
-Ephemeris Types
-~~~~~~~~~~~~~~~
-
-All four ephemeris types support Horizons equally:
-
-- **TLEEphemeris** — Satellites with Horizons for external bodies
-- **SPICEEphemeris** — Spacecraft with Horizons fallback
-- **GroundEphemeris** — Ground station viewing asteroids/comets
-- **OEMEphemeris** — CCSDS orbit data with Horizons fallback
 
 Contributing
 ------------

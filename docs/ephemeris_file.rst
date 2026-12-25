@@ -52,7 +52,7 @@ Timestamp formats
 The time column is parsed according to the ``time_format`` parameter:
 
 +----------------+------------------------------------------------------------+
-| ``"auto"``     | Try numeric offset first, then ISO 8601 / natural-language. |
+| ``"auto"``     | Try numeric offsets, then ISO 8601 or natural language.    |
 | (default)      |                                                            |
 +----------------+------------------------------------------------------------+
 | ``"seconds"``  | Offset from a reference epoch in seconds.                  |

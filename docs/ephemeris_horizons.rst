@@ -12,7 +12,7 @@ The JPL Horizons system is NASA's comprehensive solar system ephemeris service. 
 high-accuracy position and velocity data for:
 
 - **Planets and moons** (when not in SPICE kernels)
-- **Asteroids** (including named and numbered asteroids)
+- **Asteroids** (by numeric ID)
 - **Comets** (periodic and non-periodic)
 - **Spacecraft** (natural and artificial satellites, space probes)
 - **Interplanetary objects** (Voyager, New Horizons, etc.)
@@ -105,7 +105,7 @@ frequently-used bodies, with automatic fallback to Horizons for less common obje
     mars_either = ephem.get_body("Mars", use_horizons=True)  # Prefers SPICE
 
     # But Horizons is required for lesser-known bodies:
-    apophis = ephem.get_body("99942", use_horizons=True)  # Asteroid 99942 (Apophis)
+    apophis = ephem.get_body("2099942", use_horizons=True)  # Asteroid 99942 (Apophis)
     # This will fail if use_horizons=False and Apophis isn't in SPICE kernel
 
 
@@ -158,15 +158,14 @@ Common Objects (NAIF IDs)
 Asteroids
 ~~~~~~~~~
 
-Asteroids can be referenced by:
-
-- **NAIF ID** (integer, 2000000 + number): ``ephem.get_body("2000001", use_horizons=True)`` → Ceres
-- **Minor planet number** (integer): ``ephem.get_body("433", use_horizons=True)`` → Eros
-
-Numbers 1-9 are the NAIF IDs of the planetary barycenters, which the planetary
-kernel provides: ``"1"`` is the Mercury barycenter, not Ceres. Asteroid names
-are not accepted: ``ephem.get_body("Ceres", use_horizons=True)`` raises
-``ValueError``.
+For a numbered asteroid in the ordinary NAIF range, pass ``2000000 + N``,
+where ``N`` is the minor planet number. For example, use ``"2000433"`` for Eros.
+The library first tries each integer as a SPICE ID. Outside the asteroid ID
+ranges it passes that integer unchanged to Horizons. A bare number can
+therefore select a different body, including a planetary barycenter (``"1"``),
+the Sun (``"10"``), the Moon (``"301"``) or Mars (``"499"``).
+Asteroid names such as ``"Ceres"`` raise ``ValueError`` even with
+``use_horizons=True``.
 
 .. code-block:: python
 
@@ -174,9 +173,9 @@ are not accepted: ``ephem.get_body("Ceres", use_horizons=True)`` raises
     ceres = ephem.get_body("2000001", use_horizons=True)  # Ceres (dwarf planet)
     vesta = ephem.get_body("2000004", use_horizons=True)  # Vesta
     juno = ephem.get_body("2000003", use_horizons=True)   # Juno
-    eros = ephem.get_body("433", use_horizons=True)       # Eros
-    apophis = ephem.get_body("99942", use_horizons=True)  # Apophis
-    bennu = ephem.get_body("101955", use_horizons=True)   # Bennu
+    eros = ephem.get_body("2000433", use_horizons=True)       # Eros
+    apophis = ephem.get_body("2099942", use_horizons=True)  # Apophis
+    bennu = ephem.get_body("2101955", use_horizons=True)   # Bennu
 
 Comets
 ~~~~~~
@@ -267,7 +266,7 @@ Track an asteroid approaching Earth using Horizons:
     # Query Apophis during approach
     result = constraint.evaluate_moving_body(
         ephemeris=obs,
-        body="99942",  # Apophis
+        body="2099942",  # Apophis
         use_horizons=True
     )
 
@@ -315,11 +314,11 @@ Monitor visibility for a set of potentially hazardous asteroids:
 
     # PHAs (Potentially Hazardous Asteroids)
     phas = {
-        "433": "Eros",
-        "1862": "Apollo",
-        "2062": "Aten",
-        "3122": "Florence",
-        "99942": "Apophis",
+        "2000433": "Eros",
+        "2001862": "Apollo",
+        "2002062": "Aten",
+        "2003122": "Florence",
+        "2099942": "Apophis",
     }
 
     ephem = re.TLEEphemeris(norad_id=25544, begin=begin, end=end)
