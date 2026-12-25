@@ -445,19 +445,19 @@ impl ConstraintEvaluator for SolarRollEvaluator {
         }
         let sun_units = Self::sun_units(ephemeris, time_indices)?;
         let n_times = sun_units.len();
-        let targets: Vec<_> = target_ras
-            .iter()
-            .zip(target_decs)
-            .map(|(&ra, &dec)| radec_to_unit(ra, dec))
-            .collect();
+        let panel_angle = f64::atan2(self.panel_normal[2], self.panel_normal[1]);
         let mut optimal = super::roll_sweep::PreparedGrid::new(n_times, cells, None);
-        for &(i, j) in cells {
-            if !roll_is_unconstrained(&targets[i], &sun_units[j], self.panel_normal) {
-                optimal[(i, j)] = Some(solar_optimal_roll_deg(
-                    &targets[i],
-                    &sun_units[j],
-                    self.panel_normal,
-                ));
+        // Active cells are usually in target order. Reuse the same roll-zero
+        // axes across a run, even when some observation times were pruned.
+        for run in cells.chunk_by(|a, b| a.0 == b.0) {
+            let i = run[0].0;
+            let target = radec_to_unit(target_ras[i], target_decs[i]);
+            let axes = north_referenced_axes(target);
+            for &(_, j) in run {
+                let sun = &sun_units[j];
+                if !roll_is_unconstrained(&target, sun, self.panel_normal) {
+                    optimal[(i, j)] = Some(optimal_roll_from_axes(axes, sun, panel_angle));
+                }
             }
         }
         Ok(Some(super::roll_sweep::PreparedRollEvaluator::batched(
@@ -856,6 +856,38 @@ mod tests {
 
     fn approx_eq(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-8
+    }
+
+    #[test]
+    fn prepared_sparse_runs_match_individual_rolls() {
+        use crate::constraints::roll_sweep::Rolls;
+        use crate::constraints::test_support::TestEphemeris;
+
+        let mut ephem = TestEphemeris::new(4);
+        let sun = ephem.data.sun_gcrs.as_mut().unwrap();
+        sun[[1, 1]] = 1e8;
+        sun[[3, 2]] = -1e8;
+        let rule = SolarRollEvaluator {
+            tolerance_deg: 0.2,
+            roll_deg: None,
+            panel_normal: [0.0, 1.0, 1.0],
+        };
+        let ras = [90.0, 210.0, 330.0];
+        let decs = [0.0, -45.0, 90.0];
+        let cells = [(1, 0), (1, 3), (0, 2), (2, 1), (1, 1)];
+        let prepared = rule
+            .prepare_roll_sweep(&ephem, &ras, &decs, None, &cells)
+            .unwrap()
+            .unwrap();
+        let suns = SolarRollEvaluator::sun_units(&ephem, None).unwrap();
+        let mut angles = cells.map(|(i, j)| {
+            solar_optimal_roll_deg(&radec_to_unit(ras[i], decs[i]), &suns[j], rule.panel_normal)
+        });
+        angles[1] += 1.0;
+        assert_eq!(
+            prepared.trial(&cells, Rolls::Paired(&angles)).unwrap(),
+            [false, true, false, false, false]
+        );
     }
 
     // --- solar_optimal_roll_deg ---
