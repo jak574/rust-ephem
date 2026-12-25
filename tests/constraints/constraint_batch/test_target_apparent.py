@@ -416,7 +416,7 @@ def test_flag_defaults_to_catalogue_targets(leo: Any) -> None:
 
 
 @pytest.mark.parametrize("mixed", [False, True])
-@pytest.mark.parametrize("n", [2, 7])
+@pytest.mark.parametrize("n", [2, 4, 5, 7])
 def test_proper_bright_star_grid_across_times(leo: Any, mixed: bool, n: int) -> None:
     """Both grid orientations must undo aberration separately for each time."""
     star = re.BrightStarConstraint(stars=[(90.0, 0.0)], fov_radius=0.5)
@@ -451,6 +451,26 @@ def test_proper_bright_star_grid_across_times(leo: Any, mixed: bool, n: int) -> 
         for first, last in windows[i]:
             visible[first : last + 1] = True
         np.testing.assert_array_equal(visible, ~row)
+
+
+def test_paired_star_count_uses_each_times_catalogue_frame(leo: Any) -> None:
+    star = re.BrightStarConstraint(
+        stars=[(90.0, 0.0), (90.1, 0.0)], fov_radius=0.5, min_stars=2
+    )
+    times = sample_times(leo)
+    times = [times[i] for i in (3, 0, 3, 1, 2)]
+    ras = np.array([90.5, 90.5, 90.0, 90.58, 90.2])
+    decs = np.zeros_like(ras)
+    kw: dict[str, Any] = {"apparent": True, "target_apparent": True}
+    pairs = star.evaluate_elementwise(leo, ras, decs, times=times, **kw)
+    for i, time in enumerate(times):
+        single = star.evaluate(leo, ras[i], decs[i], times=[time], **kw)
+        assert pairs.constraint_array[i] == single.constraint_array[0]
+        assert pairs.cause_value_keys == single.cause_value_keys
+        for key, values in single.constraint_values.items():
+            assert pairs.constraint_values[key][i] == pytest.approx(
+                values[0], abs=1e-10
+            )
 
 
 def test_proper_track_preserves_per_sample_rolls(leo: Any) -> None:
