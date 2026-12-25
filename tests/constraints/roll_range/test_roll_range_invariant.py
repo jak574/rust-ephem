@@ -35,6 +35,16 @@ def _polygon_bright_star(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
     return BrightStarConstraint(stars=[(60.2, 5.0)], fov_polygon=_STRIP), 60.0, 5.0
 
 
+def _pinned_star_count(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
+    star = BrightStarConstraint(
+        stars=[(60.2, 5.0), (60.21, 5.0)],
+        fov_polygon=_STRIP,
+        roll_deg=45.0,
+        min_stars=2,
+    )
+    return star, 60.0, 5.0
+
+
 def _polygon_body(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
     moon = ephem.moon[index]
     constraint = BodyConstraint(body="Moon", fov_polygon=_WIDE_STRIP)
@@ -59,6 +69,7 @@ def _offset_polygon(ephem: rust_ephem.TLEEphemeris, index: int) -> Case:
 
 CASES: list[Callable[[rust_ephem.TLEEphemeris, int], Case]] = [
     _polygon_bright_star,
+    _pinned_star_count,
     _polygon_body,
     _solar_roll_or_polygon_bright_star,
     _offset_direction,
