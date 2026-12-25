@@ -12,7 +12,7 @@ The JPL Horizons system is NASA's comprehensive solar system ephemeris service. 
 high-accuracy position and velocity data for:
 
 - **Planets and moons** (when not in SPICE kernels)
-- **Asteroids** (including named and numbered asteroids)
+- **Asteroids** (by numeric ID)
 - **Comets** (periodic and non-periodic)
 - **Spacecraft** (natural and artificial satellites, space probes)
 - **Interplanetary objects** (Voyager, New Horizons, etc.)
@@ -49,14 +49,14 @@ Enable Horizons queries by setting ``use_horizons=True``:
 .. code-block:: python
 
     # Query asteroid Ceres
-    ceres = ephem.get_body("1", use_horizons=True)
+    ceres = ephem.get_body("2000001", use_horizons=True)
     print(f"Ceres RA: {ceres[0].ra}, Dec: {ceres[0].dec}")
 
-    # Query by name (case-insensitive)
-    ceres = ephem.get_body("Ceres", use_horizons=True)
+    # Name queries are not implemented for Horizons: this raises ValueError
+    # ceres = ephem.get_body("Ceres", use_horizons=True)
 
     # Query position/velocity data
-    ceres_pv = ephem.get_body_pv("1", use_horizons=True)
+    ceres_pv = ephem.get_body_pv("2000001", use_horizons=True)
     print(f"Ceres distance: {ceres_pv.position[0]}")  # km
     print(f"Ceres velocity: {ceres_pv.velocity[0]}")  # km/s
 
@@ -105,7 +105,7 @@ frequently-used bodies, with automatic fallback to Horizons for less common obje
     mars_either = ephem.get_body("Mars", use_horizons=True)  # Prefers SPICE
 
     # But Horizons is required for lesser-known bodies:
-    apophis = ephem.get_body("99942", use_horizons=True)  # Asteroid 99942 (Apophis)
+    apophis = ephem.get_body("2099942", use_horizons=True)  # Asteroid 99942 (Apophis)
     # This will fail if use_horizons=False and Apophis isn't in SPICE kernel
 
 
@@ -158,33 +158,30 @@ Common Objects (NAIF IDs)
 Asteroids
 ~~~~~~~~~
 
-Asteroids can be referenced by:
-
-- **NAIF ID** (integer): ``ephem.get_body("1", use_horizons=True)`` → Ceres
-- **Minor planet number** (integer): ``ephem.get_body("433", use_horizons=True)`` → Eros
-- **Name** (string): ``ephem.get_body("Ceres", use_horizons=True)``
+For a numbered asteroid in the ordinary NAIF range, pass ``2000000 + N``,
+where ``N`` is the minor planet number. For example, use ``"2000433"`` for Eros.
+The library first tries each integer as a SPICE ID. Outside the asteroid ID
+ranges it passes that integer unchanged to Horizons. A bare number can
+therefore select a different body, including a planetary barycenter (``"1"``),
+the Sun (``"10"``), the Moon (``"301"``) or Mars (``"499"``).
+Asteroid names such as ``"Ceres"`` raise ``ValueError`` even with
+``use_horizons=True``.
 
 .. code-block:: python
 
     # Common asteroids
-    ceres = ephem.get_body("1", use_horizons=True)        # Ceres (dwarf planet)
-    vesta = ephem.get_body("4", use_horizons=True)        # Vesta
-    juno = ephem.get_body("3", use_horizons=True)         # Juno
-    eros = ephem.get_body("433", use_horizons=True)       # Eros
-    apophis = ephem.get_body("99942", use_horizons=True)  # Apophis
-    bennu = ephem.get_body("101955", use_horizons=True)   # Bennu
+    ceres = ephem.get_body("2000001", use_horizons=True)  # Ceres (dwarf planet)
+    vesta = ephem.get_body("2000004", use_horizons=True)  # Vesta
+    juno = ephem.get_body("2000003", use_horizons=True)   # Juno
+    eros = ephem.get_body("2000433", use_horizons=True)       # Eros
+    apophis = ephem.get_body("2099942", use_horizons=True)  # Apophis
+    bennu = ephem.get_body("2101955", use_horizons=True)   # Bennu
 
 Comets
 ~~~~~~
 
-Comets are referenced by name:
-
-.. code-block:: python
-
-    # Some well-known comets
-    halley = ephem.get_body("Halley", use_horizons=True)
-    neowise = ephem.get_body("C/2020 F3", use_horizons=True)  # NEOWISE
-    leone = ephem.get_body("67P", use_horizons=True)  # Churyumov-Gerasimenko (short form)
+Queries by name or designation are not implemented: ``"Halley"``,
+``"C/2020 F3"`` and ``"67P"`` each raise ``ValueError``. Use a numeric ID.
 
 Spacecraft
 ~~~~~~~~~~
@@ -224,7 +221,7 @@ observation planning for any Horizons-accessible body:
     # Get visibility for Ceres
     visibility = constraint.evaluate_moving_body(
         ephemeris=ephem,
-        body="1",  # Ceres
+        body="2000001",  # Ceres
         use_horizons=True  # ← Enable Horizons fallback
     )
 
@@ -234,7 +231,7 @@ observation planning for any Horizons-accessible body:
 
     # Check satisfaction statistics
     print(f"Total satisfied: {visibility.all_satisfied}")
-    print(f"Per-sample satisfied: {visibility.constraint_array[:5]}")
+    print(f"Per-sample violated: {visibility.constraint_array[:5]}")
 
 Advanced Examples
 -----------------
@@ -269,7 +266,7 @@ Track an asteroid approaching Earth using Horizons:
     # Query Apophis during approach
     result = constraint.evaluate_moving_body(
         ephemeris=obs,
-        body="99942",  # Apophis
+        body="2099942",  # Apophis
         use_horizons=True
     )
 
@@ -301,8 +298,8 @@ Compare how an asteroid's position changes from different ground stations:
     )
 
     # Get Ceres from each location
-    ceres_keck = keck.get_body("1", use_horizons=True)
-    ceres_vlt = vlt.get_body("1", use_horizons=True)
+    ceres_keck = keck.get_body("2000001", use_horizons=True)
+    ceres_vlt = vlt.get_body("2000001", use_horizons=True)
 
     # Calculate parallax effect
     sep = ceres_keck.separation(ceres_vlt)
@@ -317,11 +314,11 @@ Monitor visibility for a set of potentially hazardous asteroids:
 
     # PHAs (Potentially Hazardous Asteroids)
     phas = {
-        "433": "Eros",
-        "1862": "Apollo",
-        "2062": "Aten",
-        "3122": "Florence",
-        "99942": "Apophis",
+        "2000433": "Eros",
+        "2001862": "Apollo",
+        "2002062": "Aten",
+        "2003122": "Florence",
+        "2099942": "Apophis",
     }
 
     ephem = re.TLEEphemeris(norad_id=25544, begin=begin, end=end)
@@ -355,7 +352,7 @@ For repeated queries of the same body and time range, consider caching the resul
 .. code-block:: python
 
     # Cache a lookup
-    ceres_pv = ephem.get_body_pv("1", use_horizons=True)
+    ceres_pv = ephem.get_body_pv("2000001", use_horizons=True)
 
     # Reuse the cached result multiple times
     sun_dist = np.linalg.norm(ceres_pv.position[0])
@@ -465,7 +462,7 @@ Horizons support is seamlessly integrated into all constraint types:
     # Works with any Horizons-accessible body
     result = constraint.evaluate_moving_body(
         ephemeris=ephem,
-        body="2",  # Pallas asteroid
+        body="2000002",  # Pallas asteroid
         use_horizons=True
     )
 
@@ -501,7 +498,6 @@ Reference
 
 **rustephem Implementation**
   - Horizons module: ``src/utils/horizons.rs``
-  - Rhorizons crate: https://crates.io/crates/rhorizons (async NASA JPL Horizons client)
   - Integration: ``src/utils/celestial.rs`` (``calculate_body_by_id_or_name`` function)
 
 **Related Documentation**

@@ -2219,34 +2219,22 @@ impl PyConstraint {
         }
     }
 
-    /// Check if the target violates the constraint at a given time
+    /// Check whether the target violates the constraint at each requested time.
     ///
     /// Args:
-    ///     time (datetime): Time within the ephemeris range; geometry is interpolated between samples.
-    ///     ephemeris: One of `TLEEphemeris`, `SPICEEphemeris`, `GroundEphemeris`, `OEMEphemeris`, `FileEphemeris`, or `ParquetEphemeris`
-    ///     target_ra (float): Target right ascension in degrees (ICRS/J2000)
-    ///     target_dec (float): Target declination in degrees (ICRS/J2000)
+    ///     time: A single time or a sequence of times within the ephemeris range.
+    ///         Geometry is interpolated between samples.
+    ///     ephemeris: The observer ephemeris.
+    ///     target_ra (float): Target right ascension in degrees (ICRS/J2000).
+    ///     target_dec (float): Target declination in degrees (ICRS/J2000).
+    ///     target_roll: Fixed spacecraft roll in degrees. With ``None``, a
+    ///         roll-dependent constraint is violated only if every sampled roll fails.
+    ///     n_roll_samples: Number of evenly spaced angles in [0°, 360°) for a free roll.
+    ///     apparent: Apply apparent position corrections when true.
     ///
     /// Returns:
-    ///     bool: True if constraint is violated at the given time, False otherwise
-    /// Check if the constraint is satisfied for the given times and target.
-    ///
-    /// This method wraps `in_constraint_batch` for efficiency when evaluating multiple times
-    /// for a single target. If a single time is provided, it returns a boolean. If multiple
-    /// times are provided, it returns a list of booleans.
-    ///
-    /// # Arguments
-    /// * `time` - A single time or list of times to evaluate
-    /// * `ephemeris` - The ephemeris to use for evaluation
-    /// * `target_ra` - Right ascension of the target in degrees
-    /// * `target_dec` - Declination of the target in degrees
-    /// * `target_roll` - Fixed spacecraft roll in degrees, or `None` to sweep every
-    ///   roll and report violated only where no orientation clears the constraint
-    /// * `n_roll_samples` - Roll angles swept uniformly over [0°, 360°) in that
-    ///   free-roll case; ignored for a fixed or roll-independent evaluation
-    ///
-    /// # Returns
-    /// A boolean if a single time is provided, or a list of booleans if multiple times are provided
+    ///     A boolean for a single time or a list of booleans for a sequence.
+    ///     Each ``True`` indicates a violation.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
     fn in_constraint(

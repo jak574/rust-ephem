@@ -81,7 +81,7 @@ and light-time distance, using the same convention as Astropy's
 retarded light path, rather than the instantaneous geometric distance.
 The correction is calculated in Rust; Astropy is used to package the result.
 Apparent queries return positions only, without velocity differentials.
-``get_body_pv()`` continues to return geometric states.
+``get_body_pv()`` returns geometric states unless ``apparent=True`` is passed.
 
 An apparent query requires a planetary SPICE kernel covering both reception
 and emission times, with barycentric states for the target, Earth, and Sun.
@@ -180,14 +180,11 @@ enable JPL Horizons with ``use_horizons=True``:
 .. code-block:: python
 
     # Query asteroid Ceres (not in default DE440S kernel)
-    ceres = ephem.get_body("1", use_horizons=True)
+    ceres = ephem.get_body("2000001", use_horizons=True)
     print(f"Ceres RA/Dec: {ceres[0].ra}, {ceres[0].dec}")
 
-    # Or by name
-    apophis = ephem.get_body("Apophis", use_horizons=True)
-
     # Get position/velocity data
-    ceres_pv = ephem.get_body_pv("1", use_horizons=True)
+    ceres_pv = ephem.get_body_pv("2000001", use_horizons=True)
     print(f"Distance: {np.linalg.norm(ceres_pv.position[0]):.0f} km")
 
 Horizons is automatically queried only when:

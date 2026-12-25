@@ -2827,10 +2827,15 @@ class SolarRollConstraint(RustConstraintMixin):
     The optimal roll is computed from the sun direction in the north-referenced
     spacecraft body frame.
 
-    When ``target_roll`` is not provided (the default), the constraint always
-    reports "not violated" — it is only active when a specific roll angle is
-    evaluated.  Use :meth:`~RustConstraintMixin.roll_range` to obtain the valid
-    roll windows for a given pointing.
+    When no roll is given (the default), the evaluation methods sweep
+    ``n_roll_samples`` spacecraft rolls and report a violation only where every
+    sampled roll is violated.  In a tree the same candidate roll is applied to
+    every roll-dependent constraint, so this one restricts the rolls available
+    to the others.  On its own it is then violated only where no sampled roll
+    lies within ``tolerance_deg`` of the optimal roll, which at the default 1°
+    sampling needs a tolerance below 0.5°.
+    Use :meth:`~RustConstraintMixin.roll_range` to obtain the valid roll windows
+    for a given pointing.
 
     Attributes:
         type: Always "solar_roll"

@@ -104,10 +104,10 @@ The ``ConstraintResult`` object contains:
        print(f"  Reason: {violation.description}")
 
    # Access per-timestamp data
-   # constraint_array[i] = True means constraint satisfied at timestamp[i]
-   satisfied_count = result.constraint_array.sum()
-   total_count = len(result.timestamp)
-   print(f"Satisfied: {satisfied_count}/{total_count} timestamps")
+   # constraint_array[i] = True means constraint violated at timestamps[i]
+   violated_count = sum(result.constraint_array)
+   total_count = len(result.timestamps)
+   print(f"Violated: {violated_count}/{total_count} timestamps")
 
 
 Combining Constraints
@@ -603,7 +603,7 @@ pairing, the coordinate count cannot exceed the ephemeris length.
 Basic Moving Target Tracking
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Track any solar system body by name or NAIF ID:
+Track a solar system body by a recognized name or a numeric NAIF ID.
 
 .. code-block:: python
 
@@ -630,29 +630,27 @@ Enable JPL Horizons to access asteroids, comets, and spacecraft beyond SPICE ker
     # Track Ceres asteroid
     result = constraint.evaluate_moving_body(
         ephemeris=ephem,
-        body="1",  # Ceres NAIF ID
+        body="2000001",  # Ceres
         use_horizons=True  # ← Enable Horizons fallback
     )
 
     # Track Apophis asteroid
     result = constraint.evaluate_moving_body(
         ephemeris=ephem,
-        body="99942",  # Apophis
+        body="2099942",  # Apophis
         use_horizons=True
     )
 
-    # Track by name (also works with Horizons)
-    result = constraint.evaluate_moving_body(
-        ephemeris=ephem,
-        body="Apophis",
-        use_horizons=True
-    )
+Use the numeric asteroid ID (2000000 plus the minor planet number) for these
+targets. Names such as ``"Apophis"`` raise ``ValueError``. See :doc:`ephemeris_horizons`.
 
 **How Horizons Integration Works:**
 
 1. **SPICE first** — Checks local SPICE kernels for the body
 2. **Horizons fallback** — If not in SPICE and ``use_horizons=True``, queries NASA's JPL Horizons
-3. **Frame conversion** — Horizons returns heliocentric coordinates; automatically converted to observer-relative
+3. **Observer-relative position** — For geometric positions the library subtracts
+   the observer's geocentric position from the Earth-centred Horizons vectors
+   (``CENTER='@399'``).
 4. **Constraint evaluation** — Body position evaluated against all constraints over the time range
 
 Custom RA/Dec Arrays
@@ -739,7 +737,7 @@ Monitor visibility during an asteroid's close approach:
 
     result = constraint.evaluate_moving_body(
         ephemeris=obs,
-        body="99942",  # Apophis
+        body="2099942",  # Apophis
         use_horizons=True
     )
 
