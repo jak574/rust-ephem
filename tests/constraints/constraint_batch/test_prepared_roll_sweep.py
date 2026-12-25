@@ -1,6 +1,8 @@
 """Compare optimized free-roll evaluation with exhaustive fixed-roll evaluation."""
 
+import json
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -45,6 +47,17 @@ def constraints() -> dict[str, RustConstraintMixin]:
     }
 
 
+def solar_panels(node: Any) -> list[tuple[float, float, float]]:
+    """The panel normal of every solar roll limit in a dumped constraint tree."""
+    if isinstance(node, list):
+        return [panel for child in node for panel in solar_panels(child)]
+    if not isinstance(node, dict):
+        return []
+    if node.get("type") == "solar_roll":
+        return [tuple(node["panel_normal"])]
+    return solar_panels(list(node.values()))
+
+
 def exhaustive(
     constraint: RustConstraintMixin,
     ephemeris: GroundEphemeris,
@@ -53,6 +66,7 @@ def exhaustive(
     indices: list[int] | None,
     n_roll_samples: int,
 ) -> npt.NDArray[np.bool_]:
+    """Violated at every uniform roll and at the optimum of every solar roll limit."""
     result: npt.NDArray[np.bool_] | None = None
     for step in range(n_roll_samples):
         mask = constraint.in_constraint_batch(
@@ -64,6 +78,17 @@ def exhaustive(
         )
         result = mask if result is None else result & mask
     assert result is not None
+    times = ephemeris.timestamp
+    for panel in solar_panels(json.loads(constraint.model_dump_json())):
+        for column, index in enumerate(
+            range(len(times)) if indices is None else indices
+        ):
+            rolls = ephemeris.solar_optimal_roll(
+                ras, decs, times[index], panel_normal=panel
+            )
+            result[:, column] &= constraint.in_constraint_batch(
+                ephemeris, ras, decs, indices=[index], target_rolls=rolls.tolist()
+            )[:, 0]
     return result
 
 

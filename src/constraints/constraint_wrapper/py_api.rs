@@ -1602,6 +1602,8 @@ impl PyConstraint {
     ///     n_roll_samples (int, optional): Number of roll angles swept uniformly over
     ///         [0°, 360°) in that free-roll case.  Ignored when `target_roll` is given
     ///         or the constraint does not depend on roll.
+    ///         The solar-optimal roll of every solar roll limit in the tree is
+    ///         tested as well, so a band narrower than the step is not missed.
     ///
     /// Returns:
     ///     ConstraintResult: Result containing violation windows
@@ -2323,6 +2325,7 @@ impl PyConstraint {
     ///     target_dec (float): Target declination in degrees (ICRS/J2000)
     ///     n_roll_samples (int, optional): Number of roll angles to sweep uniformly over
     ///         [0°, 360°). Default 360 (1° resolution).
+    ///         The solar-optimal rolls of free solar limits are also tested.
     ///
     /// Returns:
     ///     list[tuple[float, float]]: Contiguous ``(min_deg, max_deg)`` intervals of valid
@@ -2346,29 +2349,70 @@ impl PyConstraint {
         }
 
         let bound = ephemeris.bind(py);
-        let base_config: serde_json::Value = serde_json::from_str(&self.config_json)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
         let step = 360.0_f64 / n_roll_samples as f64;
-        // All N roll samples share the same base target; boresight nodes rotate them
-        // per-sample inside roll_sweep_vec.
-        let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
-        let target_ras = vec![target_ra; n_roll_samples];
-        let target_decs = vec![target_dec; n_roll_samples];
-
-        // Dispatch to a typed ephemeris reference, then run the vectorized sweep.
-        let violated: Vec<bool> =
+        let mut rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
+        let violated =
             self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
-                let time_idx = match indices {
-                    Some(indices) => *indices.first().ok_or_else(|| {
-                        pyo3::exceptions::PyValueError::new_err("No time provided")
-                    })?,
-                    None => 0,
+                let time_idx = match indices.as_deref() {
+                    Some([time]) => *time,
+                    None if ephem_ref.get_times()?.len() == 1 => 0,
+                    _ => {
+                        return Err(pyo3::exceptions::PyValueError::new_err(
+                            "roll_range requires exactly one time",
+                        ))
+                    }
                 };
+                // Neither the pointing nor the time changes across this range.
+                if self.evaluator.ignores_explicit_roll() {
+                    let mask = self.evaluator.in_constraint_batch(
+                        ephem_ref,
+                        &[target_ra],
+                        &[target_dec],
+                        Some(&[time_idx]),
+                    )?;
+                    return Ok(vec![mask[[0, 0]]; rolls.len()]);
+                }
+                // Insert the same extra candidates as the free-roll sweep. A
+                // narrow band can then be returned as a single satisfied angle.
+                let optima = self.evaluator.solar_optimal_sweep_rolls(
+                    ephem_ref,
+                    &[target_ra],
+                    &[target_dec],
+                    &[time_idx],
+                )?;
+                if !optima.is_empty() {
+                    rolls.extend(optima.into_iter().flatten().map(|r| r.rem_euclid(360.0)));
+                    rolls.sort_unstable_by(f64::total_cmp);
+                    rolls.dedup();
+                    let ras = vec![target_ra; rolls.len()];
+                    let decs = vec![target_dec; rolls.len()];
+                    let fixed: Vec<_> = rolls.iter().copied().map(Some).collect();
+                    if let Some(mask) = self.evaluator.mask_diagonal(
+                        ephem_ref,
+                        &ras,
+                        &decs,
+                        Some(&vec![time_idx; rolls.len()]),
+                        Some(&fixed),
+                    )? {
+                        return Ok(mask);
+                    }
+                    let mask = self.mask_rows(
+                        ephem_ref,
+                        Some(&[time_idx]),
+                        &ras,
+                        &decs,
+                        Some(&rolls),
+                        1,
+                        false,
+                    )?;
+                    return Ok(mask.column(0).to_vec());
+                }
+                let base_config = serde_json::from_str(&self.config_json)
+                    .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
                 run_roll_sweep(
                     &base_config,
-                    &target_ras,
-                    &target_decs,
+                    &vec![target_ra; rolls.len()],
+                    &vec![target_dec; rolls.len()],
                     &rolls,
                     ephem_ref,
                     time_idx,
@@ -2378,16 +2422,16 @@ impl PyConstraint {
         // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.
         let mut intervals: Vec<(f64, f64)> = Vec::new();
         let mut i = 0;
-        while i < n_roll_samples {
+        while i < rolls.len() {
             if violated[i] {
                 i += 1;
                 continue;
             }
-            let lo = i as f64 * step;
-            while i + 1 < n_roll_samples && !violated[i + 1] {
+            let lo = rolls[i];
+            while i + 1 < rolls.len() && !violated[i + 1] {
                 i += 1;
             }
-            let hi = i as f64 * step;
+            let hi = rolls[i];
             intervals.push((lo, hi));
             i += 1;
         }

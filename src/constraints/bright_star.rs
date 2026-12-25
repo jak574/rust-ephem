@@ -612,17 +612,26 @@ impl ConstraintEvaluator for BrightStarEvaluator {
             let (sr, cr) = ra.sin_cos();
             self.nearby_tangent_offsets([cd * cr, cd * sr, sd], ra, sd, cd)
         });
-        Ok(Some(super::roll_sweep::PreparedRollEvaluator::new(
-            move |cells, roll| {
-                let (sr, cr) = roll.to_radians().sin_cos();
-                // Reuse each target's polygon result across all timestamps at
-                // this candidate roll, even as other children prune cells.
-                Ok(super::roll_sweep::evaluate_per_target(
-                    cells,
-                    first,
-                    offsets.len(),
-                    |i| self.enough_stars_in_polygon(&offsets[i - first], sr, cr, vertices),
-                ))
+        Ok(Some(super::roll_sweep::PreparedRollEvaluator::batched(
+            move |cells, rolls| {
+                use super::roll_sweep::Rolls;
+                // Only a uniform roll can share a result across timestamps.
+                Ok(match rolls {
+                    Rolls::Uniform(roll) => {
+                        let (sr, cr) = roll.to_radians().sin_cos();
+                        super::roll_sweep::evaluate_per_target(cells, first, offsets.len(), |i| {
+                            self.enough_stars_in_polygon(&offsets[i - first], sr, cr, vertices)
+                        })
+                    }
+                    Rolls::Paired(angles) => cells
+                        .iter()
+                        .zip(angles)
+                        .map(|(&(i, _), roll)| {
+                            let (sr, cr) = roll.to_radians().sin_cos();
+                            self.enough_stars_in_polygon(&offsets[i - first], sr, cr, vertices)
+                        })
+                        .collect(),
+                })
             },
         )))
     }
@@ -671,10 +680,9 @@ impl ConstraintEvaluator for BrightStarEvaluator {
         let (target_ras, target_decs) =
             catalogue_targets(ephemeris, target_ras, target_decs, time_indices)?;
         let (target_ras, target_decs) = (&*target_ras, &*target_decs);
-        let all_times = ephemeris.get_times()?;
         let n_times = match time_indices {
             Some(idx) => idx.len(),
-            None => all_times.len(),
+            None => ephemeris.get_times()?.len(),
         };
         let n_targets = target_ras.len();
 
@@ -801,10 +809,9 @@ impl ConstraintEvaluator for BrightStarEvaluator {
             catalogue_targets(ephemeris, target_ras, target_decs, time_indices)?;
         let (target_ras, target_decs) = (&*target_ras, &*target_decs);
 
-        let all_times = ephemeris.get_times()?;
         let n_times = match time_indices {
             Some(idx) => idx.len(),
-            None => all_times.len(),
+            None => ephemeris.get_times()?.len(),
         };
         let n_targets = target_ras.len();
         let (sin_roll, cos_roll) = roll_deg.degrees().to_radians().sin_cos();

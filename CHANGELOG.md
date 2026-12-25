@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* A free `SolarRollConstraint` on its own always passes a roll sweep, even at zero tolerance. Sweeps and `roll_range` test solar-optimal angles alongside uniform samples. This can change which roll supplies a visibility window’s causes.
+
 ## [0.19.2](https://github.com/CosmicFrontierLabs/rust-ephem/compare/v0.19.1...v0.19.2) (2026-12-02)
 
 

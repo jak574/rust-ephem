@@ -129,15 +129,7 @@ impl BodyProximityEvaluator {
                 }
             }
         }
-        let body = self.body_positions(ephemeris)?;
-        let observer = ephemeris.get_gcrs_positions()?;
-        let (body_positions, observer_positions) = match time_indices {
-            Some(indices) => (
-                body.select(ndarray::Axis(0), indices),
-                observer.select(ndarray::Axis(0), indices),
-            ),
-            None => (body, observer),
-        };
+        let (body_positions, observer_positions) = self.batch_positions(ephemeris, time_indices)?;
         let n_times = body_positions.nrows();
         let entry = Arc::new(RollSweepCacheEntry {
             fingerprint,
@@ -172,6 +164,31 @@ impl BodyProximityEvaluator {
             }
             _ => ephemeris.get_any_body_gcrs_positions(&self.body),
         }
+    }
+
+    // A pinned polygon inside an offset can be evaluated at one time per
+    // solar candidate. Select the rows before copying either array.
+    fn batch_positions(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> pyo3::PyResult<(Array2<f64>, Array2<f64>)> {
+        let observer = ephemeris.get_gcrs_positions_at_indices(indices)?;
+        let body = match self.body.to_ascii_lowercase().as_str() {
+            "sun" => ephemeris.get_sun_positions_at_indices(indices)?,
+            "moon" => ephemeris.get_moon_positions_at_indices(indices)?,
+            "earth" => Array2::zeros(observer.raw_dim()),
+            _ => match indices {
+                Some([i]) => {
+                    self.body_positions(&super::diagonal::SampleEphemeris::new(ephemeris, *i))?
+                }
+                Some(rows) => self
+                    .body_positions(ephemeris)?
+                    .select(ndarray::Axis(0), rows),
+                None => self.body_positions(ephemeris)?,
+            },
+        };
+        Ok((body, observer))
     }
 
     #[allow(dead_code)]
@@ -372,6 +389,11 @@ impl BodyProximityEvaluator {
 }
 
 impl ConstraintEvaluator for BodyProximityEvaluator {
+    fn paired_sweep_leaf(&self) -> bool {
+        // An explicit roll would override a pinned polygon during a sweep.
+        self.ignores_explicit_roll() || self.is_roll_dependent()
+    }
+
     fn ignores_explicit_roll(&self) -> bool {
         self.fov_polygon.is_none()
     }
@@ -469,18 +491,26 @@ impl ConstraintEvaluator for BodyProximityEvaluator {
                 );
             }
         }
-        Ok(Some(super::roll_sweep::PreparedRollEvaluator::new(
-            move |cells, roll| {
-                let (sr, cr) = roll.to_radians().sin_cos();
-                Ok(cells
-                    .iter()
-                    .map(|&(i, j)| {
-                        offsets[(i, j)].is_some_and(|(east, north)| {
-                            let (u, v) = fov_polygon::to_instrument(east, north, sr, cr);
-                            fov_polygon::point_in_polygon(u.to_degrees(), v.to_degrees(), vertices)
-                        })
+        Ok(Some(super::roll_sweep::PreparedRollEvaluator::batched(
+            move |cells, rolls| {
+                use super::roll_sweep::Rolls;
+                let inside = |cell, (sr, cr)| {
+                    offsets[cell].is_some_and(|(east, north)| {
+                        let (u, v) = fov_polygon::to_instrument(east, north, sr, cr);
+                        fov_polygon::point_in_polygon(u.to_degrees(), v.to_degrees(), vertices)
                     })
-                    .collect())
+                };
+                Ok(match rolls {
+                    Rolls::Uniform(roll) => {
+                        let rotation = roll.to_radians().sin_cos();
+                        cells.iter().map(|&cell| inside(cell, rotation)).collect()
+                    }
+                    Rolls::Paired(angles) => cells
+                        .iter()
+                        .zip(angles)
+                        .map(|(&cell, roll)| inside(cell, roll.to_radians().sin_cos()))
+                        .collect(),
+                })
             },
         )))
     }
@@ -563,19 +593,8 @@ impl ConstraintEvaluator for BodyProximityEvaluator {
     ) -> pyo3::PyResult<Array2<bool>> {
         use crate::utils::vector_math::radec_to_unit_vectors_batch;
 
-        let (body_positions_slice, observer_positions_slice) = if let Some(indices) = time_indices {
-            let body_filtered = self
-                .body_positions(ephemeris)?
-                .select(ndarray::Axis(0), indices);
-            let obs_filtered = ephemeris
-                .get_gcrs_positions()?
-                .select(ndarray::Axis(0), indices);
-            (body_filtered, obs_filtered)
-        } else {
-            let body_positions = self.body_positions(ephemeris)?;
-            let observer_positions = ephemeris.get_gcrs_positions()?;
-            (body_positions, observer_positions)
-        };
+        let (body_positions_slice, observer_positions_slice) =
+            self.batch_positions(ephemeris, time_indices)?;
         if target_ras.len() != target_decs.len() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "target_ras and target_decs must have the same length",
@@ -614,12 +633,7 @@ impl ConstraintEvaluator for BodyProximityEvaluator {
         if self.fov_polygon.is_some() || ephemeris.target_corrections().is_some() {
             return Ok(None);
         }
-        let mut body = self.body_positions(ephemeris)?;
-        let mut observer = ephemeris.get_gcrs_positions()?;
-        if let Some(indices) = time_indices {
-            body = body.select(ndarray::Axis(0), indices);
-            observer = observer.select(ndarray::Axis(0), indices);
-        }
+        let (body, observer) = self.batch_positions(ephemeris, time_indices)?;
         Ok(Some(super::angular_mask::DirectionBounds {
             epochs: self.circle_bounds(&body, &observer),
             angle: super::angular_mask::Angle::Direction,
@@ -632,19 +646,8 @@ impl ConstraintEvaluator for BodyProximityEvaluator {
         target_unit_vectors: &Array2<f64>,
         time_indices: Option<&[usize]>,
     ) -> pyo3::PyResult<Option<Array2<bool>>> {
-        let (body_positions_slice, observer_positions_slice) = if let Some(indices) = time_indices {
-            let body_filtered = self
-                .body_positions(ephemeris)?
-                .select(ndarray::Axis(0), indices);
-            let obs_filtered = ephemeris
-                .get_gcrs_positions()?
-                .select(ndarray::Axis(0), indices);
-            (body_filtered, obs_filtered)
-        } else {
-            let body_positions = self.body_positions(ephemeris)?;
-            let observer_positions = ephemeris.get_gcrs_positions()?;
-            (body_positions, observer_positions)
-        };
+        let (body_positions_slice, observer_positions_slice) =
+            self.batch_positions(ephemeris, time_indices)?;
 
         if target_unit_vectors.ncols() != 3 {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -693,18 +696,25 @@ impl ConstraintEvaluator for BodyProximityEvaluator {
             _ => return self.in_constraint_batch(ephemeris, target_ras, target_decs, time_indices),
         };
 
-        let entry = self.roll_geometry(ephemeris, time_indices)?;
         let targets: Vec<_> = target_ras
             .iter()
             .zip(target_decs)
             .map(|(ra, dec)| (ra.to_radians(), dec.to_radians()))
             .collect();
+        // A nested sweep can have a different roll for each time. For
+        // one column, reading its positions costs less than hashing the grid.
+        let roll = Some(roll_deg.degrees().to_radians());
+        if matches!(time_indices, Some([_])) {
+            let (body, observer) = self.batch_positions(ephemeris, time_indices)?;
+            return Self::polygon_mask(&targets, &body, &observer, vertices, roll);
+        }
+        let entry = self.roll_geometry(ephemeris, time_indices)?;
         Self::polygon_mask(
             &targets,
             &entry.body_positions,
             &entry.observer_positions,
             vertices,
-            Some(roll_deg.degrees().to_radians()),
+            roll,
         )
     }
 

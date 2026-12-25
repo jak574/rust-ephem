@@ -2362,6 +2362,10 @@ impl StrayLightEvaluator {
 }
 
 impl ConstraintEvaluator for StrayLightEvaluator {
+    fn paired_sweep_leaf(&self) -> bool {
+        true
+    }
+
     /// Each cell integrates the response over three resolved disks.
     fn is_expensive(&self) -> bool {
         true

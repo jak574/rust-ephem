@@ -303,13 +303,22 @@ impl BoresightOffsetEvaluator {
             Some(idx) => idx.len(),
             None => ephemeris.get_times()?.len(),
         };
-        let sun = ephemeris.get_sun_positions()?;
-        let observer = ephemeris.get_gcrs_positions()?;
+        // A trial at a cell's solar optimum needs only its own row.
+        let (sun, observer) = match indices {
+            Some(_) => (
+                ephemeris.get_sun_positions_at_indices(indices)?,
+                ephemeris.get_gcrs_positions_at_indices(indices)?,
+            ),
+            None => (
+                ephemeris.get_sun_positions()?,
+                ephemeris.get_gcrs_positions()?,
+            ),
+        };
         let shape = (n_targets, n_times);
         let mut result = T::empty(shape);
         for j in 0..n_times {
             let t = indices.map_or(j, |idx| idx[j]);
-            let relative = std::array::from_fn(|k| sun[[t, k]] - observer[[t, k]]);
+            let relative = std::array::from_fn(|k| sun[[j, k]] - observer[[j, k]]);
             let block = column(relative, Some(&[t]))?;
             if n_times == 1 {
                 return Ok(block);
@@ -549,6 +558,53 @@ impl BoresightOffsetEvaluator {
 }
 
 impl ConstraintEvaluator for BoresightOffsetEvaluator {
+    /// A mounting roll or twist turns the frame the child sees by a fixed
+    /// angle, which is taken off the child's own optimum. A free pitch or yaw
+    /// offset moves the child's line of sight with the spacecraft roll, so its
+    /// optimum is no single spacecraft roll: such a child contributes none.
+    fn solar_optimal_sweep_rolls(
+        &self,
+        ephemeris: &dyn EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        rows: &[usize],
+    ) -> PyResult<Vec<Vec<f64>>> {
+        if self.fixed_target_roll.is_some() || self.own_roll_is_free() {
+            return Ok(Vec::new());
+        }
+        let sun = match self.roll_reference {
+            RollReference::Sun => Some((
+                ephemeris.get_sun_positions_at_indices(Some(rows))?,
+                ephemeris.get_gcrs_positions_at_indices(Some(rows))?,
+            )),
+            RollReference::North => None,
+        };
+        let mut sight_ras = Vec::with_capacity(ras.len());
+        let mut sight_decs = Vec::with_capacity(ras.len());
+        let mut turns = Vec::with_capacity(ras.len());
+        for i in 0..ras.len() {
+            let sun_rel = sun.as_ref().map_or([0.0; 3], |(sun, observer)| {
+                std::array::from_fn(|k| sun[[i, k]] - observer[[i, k]])
+            });
+            let target = radec_to_unit_vector(ras[i], decs[i]);
+            let frame = self.offset_frame(&target, &sun_rel, self.rotation_params())?;
+            let (ra, dec) = Self::unit_vector_to_radec(&frame.sight);
+            sight_ras.push(ra);
+            sight_decs.push(dec);
+            // The roll the child sees at spacecraft roll zero.
+            turns.push(frame.roll_deg(self.twist_deg));
+        }
+        let mut rolls =
+            self.constraint
+                .solar_optimal_sweep_rolls(ephemeris, &sight_ras, &sight_decs, rows)?;
+        for limit in &mut rolls {
+            for (roll, turn) in limit.iter_mut().zip(&turns) {
+                *roll -= turn;
+            }
+        }
+        Ok(rolls)
+    }
+
     fn mask_diagonal(
         &self,
         ephemeris: &dyn EphemerisBase,
@@ -883,6 +939,15 @@ impl ConstraintEvaluator for BoresightOffsetEvaluator {
             && (self.own_roll_is_free() || self.constraint.is_roll_dependent())
     }
 
+    fn paired_sweep_leaf(&self) -> bool {
+        // A free offset rotates its pointing and forwards the local roll just
+        // like a commanded attitude. Keep pinned mounts and composite children
+        // on the sweep path so their fixed angles and cause tags survive.
+        self.fixed_target_roll.is_none()
+            && self.own_roll_is_free()
+            && self.constraint.paired_sweep_leaf()
+    }
+
     fn follows_sweep_roll(&self) -> bool {
         self.fixed_target_roll.is_none()
             && (self.own_roll_is_free() || self.constraint.follows_sweep_roll())
@@ -1215,7 +1280,21 @@ mod tests {
         evaluator
             .in_constraint_batch(&eph, &[66.0], &[-29.0], None)
             .unwrap();
-        assert_eq!(eph.full_grid_rows_read.load(Ordering::Relaxed), 3 * 32);
+        assert_eq!(eph.full_grid_rows_read.swap(0, Ordering::Relaxed), 3 * 32);
+
+        // Individual solar candidates must not copy either full array.
+        for index in [31, 4, 31] {
+            evaluator
+                .in_constraint_batch_with_causes(
+                    &eph,
+                    &[66.0],
+                    &[-29.0],
+                    Some(&[index]),
+                    Some(EvaluationRoll::Sweep(120.0)),
+                )
+                .unwrap();
+        }
+        assert_eq!(eph.full_grid_rows_read.load(Ordering::Relaxed), 0);
     }
 
     struct DummyLeaf;
@@ -1261,6 +1340,70 @@ mod tests {
             yaw_deg: 3.0,
             roll_clockwise,
             roll_reference: RollReference::North,
+        }
+    }
+
+    #[test]
+    fn offset_solar_retries_read_body_positions_once_and_keep_leaf_causes() {
+        use crate::constraints::{
+            body_proximity::BodyProximityConfig, core::ConstraintConfig, roll_sweep,
+            test_support::TestEphemeris,
+        };
+        use std::sync::atomic::Ordering;
+
+        let eph = TestEphemeris::new(32);
+        let ras = [90.0, 240.0];
+        let decs = [0.0, 0.0];
+        let indices = [31, 2, 31, 20];
+        let cells = [(0, 2), (1, 0), (1, 3), (0, 1)];
+        let rolls = [33.0, 198.0, 319.0, -7.0];
+        for pinned in [None, Some(17.0)] {
+            let mut offset = evaluator(15.0, true);
+            offset.constraint = BodyProximityConfig {
+                body: "Moon".into(),
+                min_angle: None,
+                max_angle: None,
+                fov_polygon: Some(vec![[-9.0, -8.0], [9.0, -8.0], [9.0, 8.0], [-9.0, 8.0]]),
+                roll_deg: pinned,
+            }
+            .to_evaluator();
+            let expected: Vec<_> = cells
+                .iter()
+                .zip(rolls)
+                .map(|(&(i, j), roll)| {
+                    offset
+                        .in_constraint_batch_at_roll(
+                            &eph,
+                            &[ras[i]],
+                            &[decs[i]],
+                            Some(&[indices[j]]),
+                            EvaluationRoll::Sweep(roll),
+                        )
+                        .unwrap()[[0, 0]]
+                })
+                .collect();
+            assert_eq!(expected, [true, false, false, true]);
+
+            eph.full_grid_rows_read.store(0, Ordering::Relaxed);
+            let mask = roll_sweep::prepare(&offset, &eph, &ras, &decs, Some(&indices), &cells)
+                .unwrap()
+                .trial(&cells, roll_sweep::Rolls::Paired(&rolls))
+                .unwrap();
+            assert_eq!(mask, expected);
+            assert!(eph.full_grid_rows_read.swap(0, Ordering::Relaxed) <= 2 * 32);
+
+            let result =
+                roll_sweep::prepare_with_causes(&offset, &eph, &ras, &decs, Some(&indices))
+                    .unwrap()
+                    .trial(roll_sweep::Trial::Paired(&cells, &rolls))
+                    .unwrap();
+            assert_eq!(result.violated.column(0).to_vec(), expected);
+            assert_eq!(result.named.len(), 1);
+            assert_eq!(
+                result.named[&offset.constraint.cause_tags()[0]],
+                result.violated
+            );
+            assert!(eph.full_grid_rows_read.swap(0, Ordering::Relaxed) <= 2 * 32);
         }
     }
 

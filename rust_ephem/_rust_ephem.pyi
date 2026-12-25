@@ -1050,6 +1050,9 @@ class Constraint:
             n_roll_samples: Number of roll angles swept uniformly over [0°, 360°) in
                 that free-roll case.  Ignored when ``target_roll`` is given or the
                 constraint does not depend on roll.
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
 
         Returns:
             ConstraintResult containing violation windows
@@ -1097,6 +1100,9 @@ class Constraint:
                          no orientation clears the constraint.
             n_roll_samples: Number of roll angles swept uniformly over [0°, 360°) for
                 those targets.
+                The solar-optimal roll of every
+                ``SolarRollConstraint`` in the tree is tested as well, so a solar roll
+                band narrower than the step is not missed.
 
         Returns:
             List of ConstraintResult objects, one per input target.
@@ -1230,7 +1236,9 @@ class Constraint:
                 range. ``None`` pairs element ``i`` with ephemeris timestamp ``i``.
             target_rolls: Optional per-element spacecraft roll in degrees; ``None``
                 entries sweep rolls for roll-dependent constraints.
-            n_roll_samples: Roll angles swept in the free-roll case.
+            n_roll_samples: Roll angles swept in the free-roll case. The
+                solar-optimal roll of every ``SolarRollConstraint`` in the tree is
+                tested as well.
             roll_offsets: Optional per-element spacecraft roll in degrees from
                 the element's nominal roll (body +Y toward the Sun), in place
                 of ``target_rolls``; ``None`` entries are elements without a
@@ -1337,6 +1345,7 @@ class Constraint:
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+                The solar-optimal rolls of free solar limits are also tested.
 
         Returns:
             List of (min_deg, max_deg) tuples for each contiguous valid roll interval.

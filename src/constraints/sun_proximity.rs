@@ -307,6 +307,10 @@ impl ConstraintEvaluator for SunProximityEvaluator {
         self.format_name()
     }
 
+    fn paired_sweep_leaf(&self) -> bool {
+        true
+    }
+
     fn ignores_explicit_roll(&self) -> bool {
         true
     }
