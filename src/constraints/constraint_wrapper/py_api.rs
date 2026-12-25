@@ -94,7 +94,7 @@ impl PyConstraint {
     /// grow_margin=false for coast-sim's legacy candidate geometry. A route
     /// is validated on the specified sample grid, not continuously along arcs.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, start_ra, start_dec, end_ra, end_dec, time=None, index=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, samples=50, margin_deg=5.0, grow_margin=true, apparent=false))]
+    #[pyo3(signature = (ephemeris, start_ra, start_dec, end_ra, end_dec, time=None, index=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, samples=50, margin_deg=5.0, grow_margin=true, apparent=false, target_apparent=false))]
     fn route_around(
         &self,
         ephemeris: &Bound<'_, PyAny>,
@@ -110,7 +110,9 @@ impl PyConstraint {
         margin_deg: f64,
         grow_margin: bool,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<super::route::RouteResult> {
+        Self::validate_target_apparent(apparent, target_apparent)?;
         if let Some(roll) = target_roll {
             Self::validate_target_roll(roll)?;
         }
@@ -122,8 +124,14 @@ impl PyConstraint {
                 // apparent, and the waypoint is returned to catalogue coordinates.
                 let (view, aberrations) = SampledEphemeris::apparent(eph, &[index])?;
                 let aberration = aberrations[0];
-                let (start_ra, start_dec) = aberration.apply_radec_deg(start_ra, start_dec);
-                let (end_ra, end_dec) = aberration.apply_radec_deg(end_ra, end_dec);
+                // End points given as proper directions are used, and the
+                // waypoint returned, as they are.
+                let proper = |ra, dec| match target_apparent {
+                    true => (ra, dec),
+                    false => aberration.apply_radec_deg(ra, dec),
+                };
+                let (start_ra, start_dec) = proper(start_ra, start_dec);
+                let (end_ra, end_dec) = proper(end_ra, end_dec);
                 let mut result = super::route::route_around(
                     self.evaluator.as_ref(),
                     &view,
@@ -138,9 +146,11 @@ impl PyConstraint {
                     margin_deg,
                     grow_margin,
                 )?;
-                result.waypoint = result
-                    .waypoint
-                    .map(|(ra, dec)| aberration.remove_radec_deg(ra, dec));
+                if !target_apparent {
+                    result.waypoint = result
+                        .waypoint
+                        .map(|(ra, dec)| aberration.remove_radec_deg(ra, dec));
+                }
                 return Ok(result);
             }
             super::route::route_around(
@@ -1610,7 +1620,7 @@ impl PyConstraint {
     ///     Only one of `times` or `indices` should be provided. If neither is provided,
     ///     all ephemeris times are evaluated.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn evaluate(
         &self,
         py: Python,
@@ -1622,8 +1632,10 @@ impl PyConstraint {
         target_roll: Option<f64>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<ConstraintResult> {
         Self::validate_n_roll_samples(n_roll_samples)?;
+        Self::validate_target_apparent(apparent, target_apparent)?;
         if let Some(roll) = target_roll {
             Self::validate_target_roll(roll)?;
         }
@@ -1637,6 +1649,7 @@ impl PyConstraint {
                     time_indices.as_deref(),
                     n_roll_samples,
                     target_roll,
+                    target_apparent,
                 )?;
                 return Ok(grid.target(0));
             }
@@ -1658,7 +1671,7 @@ impl PyConstraint {
     /// sweep `n_roll_samples` roll angles uniformly over [0°, 360°) and count a
     /// timestamp as violated only where no orientation clears the constraint.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn evaluate_batch(
         &self,
         py: Python,
@@ -1670,6 +1683,7 @@ impl PyConstraint {
         target_rolls: Option<Vec<f64>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<Vec<ConstraintResult>> {
         Self::validate_n_roll_samples(n_roll_samples)?;
         if target_ras.len() != target_decs.len() {
@@ -1701,6 +1715,7 @@ impl PyConstraint {
                             n_roll_samples,
                             None,
                             apparent,
+                            target_apparent,
                         )?
                         .into_results())
                 },
@@ -1723,6 +1738,7 @@ impl PyConstraint {
                         n_roll_samples,
                         Some(roll),
                         apparent,
+                        target_apparent,
                     )?
                     .into_results();
                 if group_results.len() != group_indices.len() {
@@ -1767,6 +1783,8 @@ impl PyConstraint {
     ///         ``n_roll_samples`` rolls for roll-dependent constraints.
     ///     n_roll_samples (int, optional): Roll angles swept in the free-roll case.
     ///     apparent (bool, optional): Measure apparent rather than geometric angles.
+    ///     target_apparent (bool, optional): With ``apparent=True``, take the targets
+    ///         as proper directions already: they are not corrected again.
     ///
     /// Returns:
     ///     GridResult: ``constraint_array`` (n_targets, n_times) bool (True =
@@ -1774,7 +1792,7 @@ impl PyConstraint {
     ///     ``constraint_values``, ``component_violated``, ``cause_value_keys``,
     ///     ``constraint_name``, ``timestamp``, ``ras``, ``decs`` and ``target(i)``.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn evaluate_grid(
         &self,
         py: Python,
@@ -1786,6 +1804,7 @@ impl PyConstraint {
         target_rolls: Option<Vec<Option<f64>>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<GridResult> {
         Self::validate_n_roll_samples(n_roll_samples)?;
         let target_ras = extract_f64s(target_ras, "target_ras")?;
@@ -1841,6 +1860,7 @@ impl PyConstraint {
                             n_roll_samples,
                             roll.map(f64::from_bits),
                             apparent,
+                            target_apparent,
                         )?,
                     ));
                 }
@@ -1884,7 +1904,7 @@ impl PyConstraint {
     ///     >>> violations.shape  # (3, n_times)
     ///     >>> violations[0, :]  # Violations for first target across all times
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn in_constraint_batch(
         &self,
         py: Python,
@@ -1896,8 +1916,10 @@ impl PyConstraint {
         target_rolls: Option<Vec<f64>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<Py<PyAny>> {
         Self::validate_n_roll_samples(n_roll_samples)?;
+        Self::validate_target_apparent(apparent, target_apparent)?;
         if target_ras.len() != target_decs.len() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "target_ras and target_decs must have the same length",
@@ -1924,6 +1946,7 @@ impl PyConstraint {
                     target_rolls.as_deref(),
                     n_roll_samples,
                     apparent,
+                    target_apparent,
                 )
             })?;
         use numpy::IntoPyArray;
@@ -1943,7 +1966,7 @@ impl PyConstraint {
     ///     number of times each target VIOLATES the constraint, and the number
     ///     of times evaluated.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn violated_count(
         &self,
         py: Python,
@@ -1955,6 +1978,7 @@ impl PyConstraint {
         target_rolls: Option<Vec<f64>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<(Py<PyAny>, usize)> {
         let mut counts: Vec<i64> = Vec::new();
         let n_times = self.reduce_rows(
@@ -1967,6 +1991,7 @@ impl PyConstraint {
             target_rolls,
             n_roll_samples,
             apparent,
+            target_apparent,
             #[cfg(feature = "cubecl")]
             (1, |row| i64::from(row[0])),
             |row| row.iter().filter(|&&violated| violated).count() as i64,
@@ -1992,7 +2017,7 @@ impl PyConstraint {
     ///     window, the windows of target 0 first; and the number of times
     ///     evaluated.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn visibility_windows(
         &self,
         py: Python,
@@ -2004,6 +2029,7 @@ impl PyConstraint {
         target_rolls: Option<Vec<f64>>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<(Py<PyAny>, Py<PyAny>, usize)> {
         let mut counts: Vec<i64> = Vec::new();
         let mut bounds: Vec<i64> = Vec::new();
@@ -2017,6 +2043,7 @@ impl PyConstraint {
             target_rolls,
             n_roll_samples,
             apparent,
+            target_apparent,
             #[cfg(feature = "cubecl")]
             // One length and up to 32 inclusive pairs of 16-bit epoch indices.
             (33, |row| {
@@ -2248,7 +2275,7 @@ impl PyConstraint {
     /// # Returns
     /// A boolean if a single time is provided, or a list of booleans if multiple times are provided
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false))]
+    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, target_apparent=false))]
     fn in_constraint(
         &self,
         py: Python,
@@ -2259,6 +2286,7 @@ impl PyConstraint {
         target_roll: Option<f64>,
         n_roll_samples: usize,
         apparent: bool,
+        target_apparent: bool,
     ) -> PyResult<Py<PyAny>> {
         Self::validate_n_roll_samples(n_roll_samples)?;
         // Check if time is a single value or a sequence
@@ -2284,6 +2312,7 @@ impl PyConstraint {
             target_rolls,
             n_roll_samples,
             apparent,
+            target_apparent,
         )?;
 
         // Extract the results for the single target (first row)
@@ -2440,7 +2469,7 @@ impl PyConstraint {
     ///     >>> # Using explicit coordinates for a comet
     ///     >>> result = constraint.evaluate_moving_body(ephem, target_ras=ras, target_decs=decs)
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES))]
+    #[pyo3(signature = (ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=false, spice_kernel=None, apparent=false, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, target_apparent=false))]
     fn evaluate_moving_body(
         &self,
         py: Python,
@@ -2454,8 +2483,10 @@ impl PyConstraint {
         apparent: bool,
         target_rolls: Option<Vec<Option<f64>>>,
         n_roll_samples: usize,
+        target_apparent: bool,
     ) -> PyResult<MovingBodyResult> {
         Self::validate_n_roll_samples(n_roll_samples)?;
+        Self::validate_target_apparent(apparent, target_apparent)?;
         let bound = ephemeris.bind(py);
         let all_times = self.with_ephemeris(bound, |ephem| ephem.get_times())?;
         let mut track_times = None;
@@ -2596,7 +2627,7 @@ impl PyConstraint {
                 .iter()
                 .map(|row| rows.binary_search(row).unwrap_or_else(|i| i))
                 .collect();
-            if apparent_body {
+            if apparent_body || target_apparent {
                 return evaluate(&view, &ras, &decs, &local);
             }
             let (proper_ras, proper_decs): (Vec<f64>, Vec<f64>) = local
@@ -2664,7 +2695,7 @@ impl PyConstraint {
     /// Raises:
     ///     ValueError: On length mismatches or times outside the ephemeris range.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, roll_offsets=None))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, roll_offsets=None, target_apparent=false))]
     fn in_constraint_elementwise(
         &self,
         py: Python,
@@ -2676,6 +2707,7 @@ impl PyConstraint {
         n_roll_samples: usize,
         apparent: bool,
         roll_offsets: Option<Vec<Option<f64>>>,
+        target_apparent: bool,
     ) -> PyResult<Py<PyAny>> {
         let target_ras = extract_f64s(target_ras, "target_ras")?;
         let target_decs = extract_f64s(target_decs, "target_decs")?;
@@ -2690,6 +2722,7 @@ impl PyConstraint {
             n_roll_samples,
             false,
             apparent,
+            target_apparent,
         )?;
         use numpy::IntoPyArray;
         Ok(evaluation.violated.into_pyarray(py).into_any().unbind())
@@ -2707,7 +2740,7 @@ impl PyConstraint {
     ///     ``visibility_flags``, ``constraint_values``, ``component_violated``,
     ///     ``cause_value_keys``, ``timestamp``, ``ras`` and ``decs``.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, roll_offsets=None))]
+    #[pyo3(signature = (ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=false, roll_offsets=None, target_apparent=false))]
     fn evaluate_elementwise(
         &self,
         py: Python,
@@ -2719,6 +2752,7 @@ impl PyConstraint {
         n_roll_samples: usize,
         apparent: bool,
         roll_offsets: Option<Vec<Option<f64>>>,
+        target_apparent: bool,
     ) -> PyResult<ElementwiseResult> {
         let target_ras = extract_f64s(target_ras, "target_ras")?;
         let target_decs = extract_f64s(target_decs, "target_decs")?;
@@ -2733,6 +2767,7 @@ impl PyConstraint {
             n_roll_samples,
             true,
             apparent,
+            target_apparent,
         )?;
         Ok(ElementwiseResult::new(
             self.evaluator.name(),

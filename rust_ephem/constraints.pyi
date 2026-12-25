@@ -112,6 +112,7 @@ class RustConstraintMixin(BaseModel):
         margin_deg: float = 5.0,
         grow_margin: bool = True,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> RouteResult: ...
     def to_toml(self) -> str: ...
     def to_toml_file(self, path: str | Path) -> None: ...
@@ -129,6 +130,7 @@ class RustConstraintMixin(BaseModel):
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> ConstraintResult: ...
     def evaluate_batch(
         self,
@@ -144,6 +146,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[ConstraintResult]: ...
     def in_constraint_batch(
         self,
@@ -159,6 +162,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]: ...
     @overload
     def violated_count(
@@ -176,6 +180,7 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         fraction: Literal[False] = False,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.int64]: ...
     @overload
     def violated_count(
@@ -194,6 +199,7 @@ class RustConstraintMixin(BaseModel):
         apparent: bool = False,
         *,
         fraction: Literal[True],
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.float64]: ...
     def visibility_windows(
         self,
@@ -209,6 +215,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> list[npt.NDArray[np.int64]]: ...
     def in_constraint_elementwise(
         self,
@@ -224,6 +231,7 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: Sequence[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> npt.NDArray[np.bool_]: ...
     def evaluate_elementwise(
         self,
@@ -239,6 +247,7 @@ class RustConstraintMixin(BaseModel):
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
         roll_offsets: Sequence[float | None] | None = None,
+        target_apparent: bool = False,
     ) -> ElementwiseResult: ...
     def evaluate_grid(
         self,
@@ -254,6 +263,7 @@ class RustConstraintMixin(BaseModel):
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> GridResult: ...
     def in_constraint(
         self,
@@ -264,6 +274,7 @@ class RustConstraintMixin(BaseModel):
         target_roll: float | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
         apparent: bool = False,
+        target_apparent: bool = False,
     ) -> bool | list[bool]: ...
     def roll_range(
         self,
@@ -300,6 +311,7 @@ class RustConstraintMixin(BaseModel):
         apparent: bool = False,
         target_rolls: Sequence[float | None] | None = None,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        target_apparent: bool = False,
     ) -> MovingVisibilityResult:
         """
         Evaluate constraint for a moving body (varying RA/Dec over time).

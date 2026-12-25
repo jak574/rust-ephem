@@ -1326,6 +1326,10 @@ impl ConstraintEvaluator for AndEvaluator {
         self.constraints.iter().any(|c| c.values_depend_on_target())
     }
 
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraints.iter().any(|c| c.needs_catalogue_targets())
+    }
+
     fn applies_target_corrections(&self) -> bool {
         self.constraints
             .iter()
@@ -1852,6 +1856,10 @@ impl ConstraintEvaluator for OrEvaluator {
         self.constraints.iter().any(|c| c.values_depend_on_target())
     }
 
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraints.iter().any(|c| c.needs_catalogue_targets())
+    }
+
     fn applies_target_corrections(&self) -> bool {
         self.constraints
             .iter()
@@ -2337,6 +2345,10 @@ impl ConstraintEvaluator for NotEvaluator {
         self.constraint.applies_target_corrections()
     }
 
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraint.needs_catalogue_targets()
+    }
+
     fn is_roll_dependent(&self) -> bool {
         self.constraint.is_roll_dependent()
     }
@@ -2734,6 +2746,10 @@ impl ConstraintEvaluator for XorEvaluator {
         self.constraints.iter().any(|c| c.values_depend_on_target())
     }
 
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraints.iter().any(|c| c.needs_catalogue_targets())
+    }
+
     fn applies_target_corrections(&self) -> bool {
         self.constraints
             .iter()
@@ -3124,6 +3140,10 @@ impl ConstraintEvaluator for AtLeastEvaluator {
 
     fn values_depend_on_target(&self) -> bool {
         self.constraints.iter().any(|c| c.values_depend_on_target())
+    }
+
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraints.iter().any(|c| c.needs_catalogue_targets())
     }
 
     fn applies_target_corrections(&self) -> bool {

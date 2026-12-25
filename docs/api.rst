@@ -579,7 +579,7 @@ Classes
       - **Optimized**: Uses vectorized operations for batch RA/Dec conversion and constraint evaluation
       - **All constraint types supported**: Sun/Moon proximity, Earth limb, Eclipse, Body proximity, boresight offsets, and logical combinators (AND, OR, XOR, AT_LEAST, NOT)
 
-    * ``in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None)`` — Paired evaluation: element ``i`` is target ``(target_ras[i], target_decs[i])`` at ``times[i]``
+    * ``in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None, target_apparent=False)`` — Paired evaluation: element ``i`` is target ``(target_ras[i], target_decs[i])`` at ``times[i]``
 
       - Equals the diagonal of ``in_constraint_batch`` over all targets and times, at O(N) cost (no N x N grid)
       - ``times`` — One datetime per element; may be unsorted, duplicated and between ephemeris samples (interpolated, as in ``in_constraint``), but must lie within the ephemeris range. ``None`` pairs element ``i`` with ephemeris timestamp ``i``
@@ -587,22 +587,23 @@ Classes
       - ``roll_offsets`` — Optional per-element roll in degrees from the element's nominal roll (body +Y toward the Sun), in place of ``target_rolls``
       - Returns: 1D NumPy boolean array of shape (N,), True where the constraint is violated
 
-    * ``violated_count(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, fraction=False)`` — Number (or, with ``fraction=True``, fraction) of the times at which each target is in-constraint: the row sums of ``in_constraint_batch`` without the ``(n_targets, n_times)`` mask
+    * ``violated_count(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, fraction=False, target_apparent=False)`` — Number (or, with ``fraction=True``, fraction) of the times at which each target is in-constraint: the row sums of ``in_constraint_batch`` without the ``(n_targets, n_times)`` mask
 
-    * ``visibility_windows(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)`` — Per target, an ``(n_windows, 2)`` integer array of the first and last time index of each run of times at which it is not in-constraint, again without the mask
+    * ``visibility_windows(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)`` — Per target, an ``(n_windows, 2)`` integer array of the first and last time index of each run of times at which it is not in-constraint, again without the mask
 
-    * ``evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)`` — As ``evaluate_batch``, returning the whole grid as ``(n_targets, n_times)`` arrays instead of one result per target
+    * ``evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)`` — As ``evaluate_batch``, returning the whole grid as ``(n_targets, n_times)`` arrays instead of one result per target
 
       - Returns: ``GridResult`` object
 
-    * ``evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None)`` — Same pairing as ``in_constraint_elementwise``, plus per-element values
+    * ``evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None, target_apparent=False)`` — Same pairing as ``in_constraint_elementwise``, plus per-element values
 
       - Returns: ``ElementwiseResult`` object
 
-    * ``in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)`` — Check if target is in-constraint at one or more times
+    * ``in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)`` — Check if target is in-constraint at one or more times
 
       - ``time`` — Python datetime, list of datetimes or NumPy ``datetime64`` array, within the ephemeris range
       - ``apparent`` — Measure apparent rather than geometric angles (see :ref:`apparent-angles`)
+      - ``target_apparent`` — With ``apparent=True``, take the target as a proper direction already: it is not corrected again (see :ref:`apparent-angles`)
       - Returns: ``bool`` (True if constraint is violated / target is blocked, False if satisfied)
 
     * ``instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, target_roll=None, apparent=False)`` — Compute instantaneous visible sky solid angle. When ``target_roll`` is not specified, sweeps ``n_roll_samples`` spacecraft roll angles for boresight-offset constraints with non-zero pitch/yaw, giving the total accessible sky over all roll states.
@@ -617,7 +618,7 @@ Classes
       - Requirement: exactly one of ``time`` or ``index`` must be provided
       - Semantics: constraints are violated when ``True``; this method integrates visible sky where constraint is ``False``
 
-    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
+    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, target_apparent=False)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
 
       - Provide either explicit ``target_ras``/``target_decs`` (optionally with ``times``), or a ``body`` name/NAIF ID to look up via SPICE (or JPL Horizons if ``use_horizons=True``)
       - ``target_rolls`` — Spacecraft roll (degrees) of each sample of the track. ``None`` entries (or ``target_rolls=None``) sweep ``n_roll_samples`` rolls for roll-dependent constraints, as in ``evaluate_elementwise``: such a sample is violated only if it is violated at every roll.

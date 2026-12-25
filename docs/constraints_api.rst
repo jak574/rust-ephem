@@ -684,7 +684,7 @@ Logical Combinators
 Evaluation Methods
 ^^^^^^^^^^^^^^^^^^
 
-.. py:method:: Constraint.evaluate(ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, apparent=False)
+.. py:method:: Constraint.evaluate(ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, apparent=False, target_apparent=False)
 
    Evaluate constraint against ephemeris data.
 
@@ -722,7 +722,7 @@ Evaluation Methods
       # Evaluate at specific indices
       result = constraint.evaluate(ephem, 83.63, 22.01, indices=[0, 10, 20])
 
-.. py:method:: Constraint.in_constraint_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, apparent=False)
+.. py:method:: Constraint.in_constraint_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, apparent=False, target_apparent=False)
 
    Check if targets are in-constraint for multiple RA/Dec positions (vectorized).
 
@@ -770,7 +770,7 @@ Evaluation Methods
       # Find targets that never violate
       always_visible = np.where(violation_counts == 0)[0]
 
-.. py:method:: Constraint.evaluate_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, apparent=False)
+.. py:method:: Constraint.evaluate_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, apparent=False, target_apparent=False)
 
    Evaluate a constraint for multiple targets and return one :class:`ConstraintResult`
    per target.
@@ -793,7 +793,7 @@ Evaluation Methods
       its own computed :ref:`constraint_values <constraint-values>`
    :rtype: list[ConstraintResult]
 
-.. py:method:: Constraint.in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: Constraint.in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Evaluate targets paired elementwise with times. Element ``i`` is the target
    ``(target_ras[i], target_decs[i])`` at ``times[i]``. The result equals the
@@ -823,13 +823,14 @@ Evaluation Methods
       # One pointing per row, each at its own (possibly off-grid) time
       blocked = constraint.in_constraint_elementwise(ephem, ras, decs, times)
 
-.. py:method:: Constraint.evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: Constraint.evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Evaluate every target at every time and return the grid as arrays.
 
-   Same arguments, time handling, roll semantics, ``apparent`` option and
-   polarity as ``evaluate_batch``, without building one result per target: the
-   mask, the named values and the per-rule masks come back as
+   Same arguments, time handling, roll semantics, ``apparent`` and
+   ``target_apparent`` options and polarity as ``evaluate_batch``, without
+   building one result per target: the mask, the named values and the per-rule
+   masks come back as
    ``(n_targets, n_times)`` arrays. Use it when the values of the whole grid are
    wanted; ``in_constraint_batch`` for the mask alone; ``evaluate_batch`` when
    every target's violation windows are.
@@ -842,7 +843,7 @@ Evaluation Methods
       ``constraint_values``, ``component_violated`` and the rest
    :rtype: GridResult
 
-.. py:method:: Constraint.evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: Constraint.evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Same pairing, time handling, roll semantics and polarity as
    :py:meth:`Constraint.in_constraint_elementwise`, returning an ``ElementwiseResult``
@@ -860,7 +861,7 @@ Evaluation Methods
       blocked = result.constraint_array
       sun_angle = result.constraint_values["sun.sun_angle_deg"]
 
-.. py:method:: Constraint.in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: Constraint.in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Check if the target satisfies the constraint at given time(s).
 
@@ -2860,7 +2861,7 @@ Common Methods (RustConstraintMixin)
 
 All Pydantic constraint models inherit these methods:
 
-.. py:method:: evaluate(ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: evaluate(ephemeris, target_ra, target_dec, times=None, indices=None, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Evaluate the constraint using the Rust backend.
 
@@ -2885,7 +2886,7 @@ All Pydantic constraint models inherit these methods:
       :ref:`constraint_values <constraint-values>`
    :rtype: ConstraintResult
 
-.. py:method:: evaluate_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: evaluate_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Evaluate the constraint for multiple targets and return one ``ConstraintResult`` per target.
 
@@ -2909,7 +2910,7 @@ All Pydantic constraint models inherit these methods:
       its own computed :ref:`constraint_values <constraint-values>`
    :rtype: list[ConstraintResult]
 
-.. py:method:: in_constraint_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: in_constraint_batch(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Check if targets are in-constraint for multiple RA/Dec positions (vectorized).
 
@@ -2945,7 +2946,7 @@ All Pydantic constraint models inherit these methods:
       )
       print(violations.shape)  # (3, n_times)
 
-.. py:method:: violated_count(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, fraction=False)
+.. py:method:: violated_count(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, fraction=False, target_apparent=False)
 
    Count the times at which each target is in-constraint: the row sums of
    :py:meth:`in_constraint_batch` for the same arguments. The
@@ -2964,7 +2965,7 @@ All Pydantic constraint models inherit these methods:
 
       visible = 1.0 - constraint.violated_count(ephem, ras, decs, fraction=True)
 
-.. py:method:: visibility_windows(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: visibility_windows(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Find the visibility windows of each target: the runs of consecutive
    evaluated times at which it is not in-constraint, which are the runs of
@@ -2981,7 +2982,7 @@ All Pydantic constraint models inherit these methods:
       windows = constraint.visibility_windows(ephem, ras, decs, times=times)
       starts, ends = times[windows[0][:, 0]], times[windows[0][:, 1]]
 
-.. py:method:: in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None)
+.. py:method:: in_constraint_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None, target_apparent=False)
 
    Paired evaluation: element ``i`` is ``(target_ras[i], target_decs[i])`` at ``times[i]``.
    Equal to the diagonal of :py:meth:`in_constraint_batch` (same roll semantics and
@@ -3003,13 +3004,14 @@ All Pydantic constraint models inherit these methods:
    :returns: 1D numpy boolean array of shape (N,), ``True`` where violated
    :rtype: numpy.ndarray
 
-.. py:method:: evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: evaluate_grid(ephemeris, target_ras, target_decs, times=None, indices=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Evaluate every target at every time and return the grid as arrays.
 
-   Same arguments, time handling, roll semantics, ``apparent`` option and
-   polarity as ``evaluate_batch``, without building one result per target: the
-   mask, the named values and the per-rule masks come back as
+   Same arguments, time handling, roll semantics, ``apparent`` and
+   ``target_apparent`` options and polarity as ``evaluate_batch``, without
+   building one result per target: the mask, the named values and the per-rule
+   masks come back as
    ``(n_targets, n_times)`` arrays. Use it when the values of the whole grid are
    wanted; ``in_constraint_batch`` for the mask alone; ``evaluate_batch`` when
    every target's violation windows are.
@@ -3030,7 +3032,7 @@ All Pydantic constraint models inherit these methods:
       grid.component_violated["earth_limb"]          # which rule blocks each cell
       grid.target(3).visibility                      # windows of one target, on demand
 
-.. py:method:: evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None)
+.. py:method:: evaluate_elementwise(ephemeris, target_ras, target_decs, times=None, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, roll_offsets=None, target_apparent=False)
 
    Like :py:meth:`in_constraint_elementwise`, returning an ``ElementwiseResult`` whose
    ``constraint_values`` match the corresponding :py:meth:`evaluate_batch` entries.
@@ -3055,7 +3057,7 @@ ephemeris rows it was meant to. A masked entry of a ``Time`` raises
 ``ValueError``, as a ``NaT`` does. ``route_around`` and ``Ephemeris.index``
 take a ``datetime`` only.
 
-.. py:method:: in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
+.. py:method:: in_constraint(time, ephemeris, target_ra, target_dec, target_roll=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False, target_apparent=False)
 
    Check if target violates the constraint at given time(s).
 
@@ -3542,6 +3544,38 @@ The option needs a planetary SPICE kernel, as apparent ``get_body()`` does, and
 raises ``ValueError`` without one. It applies at any time within the ephemeris
 range: off-grid times interpolate the observer state first. ``ras`` and
 ``decs`` on the result stay the catalogue coordinates passed in.
+
+**Targets that are already proper directions.** The target coordinates are
+taken as catalogue (ICRS) positions, so ``apparent=True`` moves them. Coordinates that already say where the observer
+sees the target must not be moved again: a commanded pointing, the direction
+returned by ``apparent_target_at()``, or the ``ras`` / ``decs`` of
+``evaluate_moving_body(body=..., apparent=True)``. Pass them with
+``target_apparent=True``:
+
+.. code-block:: python
+
+    seen = ephem.apparent_target_at(ras, decs, times)  # (N, 3) unit vectors
+    seen_ras = np.degrees(np.arctan2(seen[:, 1], seen[:, 0])) % 360
+    seen_decs = np.degrees(np.arcsin(seen[:, 2]))
+    # The same result as (ras, decs) with apparent=True alone.
+    result = constraint.evaluate_elementwise(
+        ephem, seen_ras, seen_decs, times, apparent=True, target_apparent=True
+    )
+
+The coordinates are then used as they are, with no deflection or aberration
+applied to them; the bodies are still placed where they are seen. Without the
+flag they would be corrected a second time, an error of up to about 20
+arcseconds in every angle (25 in low Earth orbit). The flag is accepted by
+``evaluate()``, ``evaluate_batch()``, ``evaluate_grid()``, ``in_constraint()``,
+``in_constraint_batch()``, ``in_constraint_elementwise()``,
+``evaluate_elementwise()``, ``violated_count()``, ``visibility_windows()``,
+``evaluate_moving_body()`` and ``route_around()``. It needs ``apparent=True`` and raises ``ValueError``
+without it: a proper direction has no meaning for geometric evaluation. For
+``evaluate_moving_body()`` it applies to a supplied track and changes nothing
+with ``body``, whose coordinates the library places itself. ``route_around()``
+then returns the waypoint as a proper direction too, like its end points. The
+stars of a ``BrightStarConstraint`` stay catalogue positions, compared with
+the catalogue position the proper target stands for.
 
 Limits of the option:
 
