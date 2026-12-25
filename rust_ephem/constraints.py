@@ -35,7 +35,7 @@ from typing_extensions import Self
 import rust_ephem
 
 from ._rust_ephem import ConstraintResult as _RustConstraintResult
-from ._rust_ephem import ElementwiseResult, GridResult, RouteResult
+from ._rust_ephem import ElementwiseResult, GridResult, RouteResult, _mounting_angles
 from .ephemeris import Ephemeris
 
 if TYPE_CHECKING:
@@ -1603,6 +1603,8 @@ class RustConstraintMixin(BaseModel):
         spice_kernel: str | None = None,
         target_roll: float | None = None,
         apparent: bool = False,
+        target_rolls: Sequence[float | None] | None = None,
+        n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
     ) -> MovingVisibilityResult:
         """Evaluate constraint for a moving body (varying RA/Dec over time).
 
@@ -1627,15 +1629,29 @@ class RustConstraintMixin(BaseModel):
             use_horizons: If True, query JPL Horizons for body positions (default: False)
             spice_kernel: Path or URL to a SPICE kernel file for body positions.
                 Can be a local path or URL (e.g., from JPL Horizons SPK files).
+            target_roll: Right-handed spacecraft roll about +X (degrees) held
+                over the whole track. When neither it nor ``target_rolls`` is
+                given and the constraint is roll-dependent, each sample sweeps
+                ``n_roll_samples`` roll angles and is violated only if it is
+                violated at **every** roll, as in :meth:`evaluate_elementwise`.
             apparent: Measure angles as the observer sees them. The Earth, Sun
                 and Moon are apparent, as in :meth:`in_constraint_batch`. A
                 ``body`` is placed where its light arrives from (light time,
                 solar deflection, aberration) and the returned ``ras``/``decs``
-                are those apparent coordinates; this needs the body in a SPICE
-                kernel and cannot be combined with ``use_horizons``. A supplied
+                are those apparent coordinates; with ``use_horizons`` a body
+                the SPICE kernel lacks is solved from JPL Horizons. A supplied
                 track is corrected for deflection and aberration only (it should
                 already allow for light time) and is returned as supplied.
                 Default ``False`` (geometric).
+            target_rolls: Spacecraft roll (degrees) of each sample of the track,
+                in place of ``target_roll`` (the two cannot be combined): one
+                entry per ``target_ras``/``target_decs`` element or, with
+                ``body``, per ephemeris timestamp. ``None`` entries sweep
+                ``n_roll_samples`` rolls for roll-dependent constraints, as in
+                :meth:`evaluate_elementwise`.
+            n_roll_samples: Number of roll angles swept for a sample without a
+                roll when the constraint is roll-dependent. Uniformly spaced
+                over [0°, 360°). Default :data:`DEFAULT_N_ROLL_SAMPLES`.
 
         Returns:
             MovingVisibilityResult with per-timestamp violation flags, visibility flags,
@@ -1651,9 +1667,16 @@ class RustConstraintMixin(BaseModel):
             ...     ephem, body="2000001", spice_kernel="/path/to/ceres.bsp"
             ... )
         """
-        rust_constraint = self._resolve_rust_constraint(
-            target_roll=target_roll,
-        )
+        if n_roll_samples <= 0:
+            raise ValueError("n_roll_samples must be a positive integer")
+        rolls: list[float | None] | None = None
+        if target_roll is None:
+            # Free-roll samples need the sweep backend, as in evaluate_elementwise.
+            rust_constraint, rolls, _ = self._elementwise_backend(target_rolls)
+        elif target_rolls is not None:
+            raise ValueError("Cannot specify both 'target_roll' and 'target_rolls'")
+        else:
+            rust_constraint = self._resolve_rust_constraint(target_roll=target_roll)
 
         # Convert array-like to lists of floats if needed
         ras_list: list[float] | None = None
@@ -1674,6 +1697,8 @@ class RustConstraintMixin(BaseModel):
             use_horizons,
             spice_kernel,
             apparent,
+            target_rolls=rolls,
+            n_roll_samples=n_roll_samples,
         )
 
         # Convert Rust VisibilityWindow objects to VisibilityWindowResult
@@ -2197,6 +2222,39 @@ class BoresightOffsetConstraint(RustConstraintMixin):
         allow_inf_nan=False,
         description="Additional roll about the offset line of sight in degrees, positive from +Y toward +Z",
     )
+
+    @classmethod
+    def from_matrix(
+        cls,
+        constraint: ConstraintConfig,
+        matrix: npt.ArrayLike,
+        *,
+        roll_reference: RollReference = RollReference.NORTH,
+    ) -> Self:
+        """Wrap a constraint for an instrument mounted at a rotation matrix.
+
+        Args:
+            constraint: Constraint evaluated at the instrument attitude
+            matrix: 3x3 rotation whose columns are the instrument +X (its
+                boresight), +Y and +Z axes in the spacecraft body frame
+            roll_reference: Roll-zero reference axis ("sun" or "north")
+
+        Returns:
+            The offset whose wrapped constraint is evaluated at the attitude
+            ``attitude_matrix(ra, dec, roll) @ matrix`` for a spacecraft
+            attitude ``(ra, dec, roll)``
+
+        Raises:
+            ValueError: If ``matrix`` is not a 3x3 rotation matrix
+        """
+        pitch, yaw, twist = _mounting_angles(matrix)
+        return cls(
+            constraint=constraint,
+            roll_reference=roll_reference,
+            pitch_deg=pitch,
+            yaw_deg=yaw,
+            twist_deg=twist,
+        )
 
 
 class DaytimeConstraint(RustConstraintMixin):

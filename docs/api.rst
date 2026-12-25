@@ -49,10 +49,11 @@ Classes
 
   **Common Methods:**
     * ``index(time)`` — Find closest timestamp index
-    * ``get_body(body, spice_kernel=None, use_horizons=False, *, apparent=False)`` — Get SkyCoord for a celestial body. Set ``apparent=True`` for reception light time, solar light deflection, and observer aberration (SPICE only, positions without velocity differentials). The default is geometric. If ``use_horizons=True``, geometric queries fall back to JPL Horizons when the body is not found in SPICE kernels. See :doc:`ephemeris_get_body`.
+    * ``get_body(body, spice_kernel=None, use_horizons=False, *, apparent=False)`` — Get SkyCoord for a celestial body. Set ``apparent=True`` for reception light time, solar light deflection, and observer aberration (positions without velocity differentials). The default is geometric. If ``use_horizons=True``, falls back to JPL Horizons when the body is not found in SPICE kernels, for geometric and apparent positions alike. See :doc:`ephemeris_get_body`.
     * ``get_body_pv(body, spice_kernel=None, use_horizons=False, *, times=None, apparent=False)`` — Position/velocity (km, km/s, GCRS axes) of a celestial body relative to the observer. ``body`` may be a list or tuple of bodies: the result is then a dict keyed by the names as given, each entry what a call for that body alone returns, worked out from one sampling of the ephemeris. The result's ``ra_deg``, ``dec_deg`` and ``distance`` give the position as angles (degrees) and a length (km). If ``use_horizons=True``, falls back to JPL Horizons when the body is not found in SPICE kernels. ``times`` evaluates at arbitrary time(s) instead of the ephemeris grid, handled as in ``gcrs_pv_at``. ``apparent=True`` returns the body as it is seen (reception light time, solar light deflection, aberration of the observer's barycentric velocity): the position points where constraints place the body with ``apparent=True`` and its length is the light-time distance; the velocity is the rate of change of that apparent position, which is not the geometric velocity.
     * ``gcrs_pv_at(times)``, ``itrs_pv_at(times)``, ``sun_pv_at(times)``, ``moon_pv_at(times)`` — Position/velocity (km, km/s, same frames as the matching ``*_pv`` property) at arbitrary time(s). ``times`` is a datetime, an iterable of datetimes, a NumPy ``datetime64`` array (read as UTC) or an astropy ``Time`` (any scale; converted to UTC and rounded to the microsecond); rows follow input order (unsorted and duplicate times allowed). Grid times return the stored rows unchanged; times between grid points use the same cubic Hermite interpolation as constraint evaluation with ``times=`` (Sun and Moon are interpolated, not recomputed). Times outside the ephemeris span raise ``ValueError``. See :doc:`ephemeris_tle` for an example.
-    * ``apparent_target_at(ras, decs, times)`` — Unit vectors (``(N, 3)``, GCRS axes) in which catalogue targets at ``ras``/``decs`` (degrees, ICRS) are seen at arbitrary time(s): the deflection and aberration correction that constraints apply to targets with ``apparent=True``. The three arguments are paired row by row; any may be a single value. The angle between a row and ``get_body_pv(body, times=times, apparent=True).position`` is the angle a constraint reports for that body.
+    * ``apparent_target_at(ras, decs, times, *, epoch=None, pm_ra_cosdec_mas_yr=None, pm_dec_mas_yr=None, parallax_mas=None, radial_velocity_km_s=None)`` — Unit vectors (``(N, 3)``, GCRS axes) in which catalogue targets at ``ras``/``decs`` (degrees, ICRS) are seen at arbitrary time(s): the deflection and aberration correction that constraints apply to targets with ``apparent=True``. The three arguments are paired row by row; any may be a single value. The angle between a row and ``get_body_pv(body, times=times, apparent=True).position`` is the angle a constraint reports for that body. With ``epoch`` (and any of the motions) the targets are catalogue entries at that Julian epoch and are first propagated as ``astrometric_target_at`` does; a motion without ``epoch`` raises ``ValueError``.
+    * ``astrometric_target_at(ras, decs, times, *, epoch, pm_ra_cosdec_mas_yr=None, pm_dec_mas_yr=None, parallax_mas=None, radial_velocity_km_s=None)`` — ICRS ``(ra, dec)`` arrays in degrees of the line from the observer to catalogue stars at arbitrary time(s): straight-line space motion from the catalogue ``epoch`` (a Julian epoch in TT, such as ``2016.0``) to each time, then the parallax for the observer's barycentric position. Proper motions are in mas/yr, the parallax in mas and the radial velocity in km/s; each may be a single value or one per target, and ``None`` is zero. No light deflection or aberration is applied, so the result is the input for constraint evaluation with ``apparent=True``.
     * ``moon_illumination(time_indices=None)`` — Calculate Moon illumination fraction (0.0-1.0) as seen from observer
     * ``radec_to_altaz(ra_deg, dec_deg, time_indices=None)`` — Convert RA/Dec to Alt/Az coordinates
     * ``calculate_airmass(ra_deg, dec_deg, time_indices=None)`` — Calculate astronomical airmass for target
@@ -616,9 +617,10 @@ Classes
       - Requirement: exactly one of ``time`` or ``index`` must be provided
       - Semantics: constraints are violated when ``True``; this method integrates visible sky where constraint is ``False``
 
-    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
+    * ``evaluate_moving_body(ephemeris, target_ras=None, target_decs=None, times=None, body=None, use_horizons=False, spice_kernel=None, apparent=False, target_rolls=None, n_roll_samples=DEFAULT_N_ROLL_SAMPLES)`` — Evaluate against a body whose RA/Dec varies over time (comet, asteroid, planet), instead of a single fixed sky position
 
       - Provide either explicit ``target_ras``/``target_decs`` (optionally with ``times``), or a ``body`` name/NAIF ID to look up via SPICE (or JPL Horizons if ``use_horizons=True``)
+      - ``target_rolls`` — Spacecraft roll (degrees) of each sample of the track. ``None`` entries (or ``target_rolls=None``) sweep ``n_roll_samples`` rolls for roll-dependent constraints, as in ``evaluate_elementwise``: such a sample is violated only if it is violated at every roll.
       - Returns: ``MovingBodyResult`` object
 
     * ``to_json()`` — Get constraint configuration as JSON string
@@ -756,6 +758,8 @@ Functions
 **Time System Conversions**
 
 * ``get_tai_utc_offset(py_datetime)`` — Get TAI-UTC offset (leap seconds) for a given datetime. Returns ``Optional[float]`` (seconds).
+* ``get_tt_utc_offset(py_datetime)`` — Get TT-UTC offset (TAI-UTC plus 32.184 s) for a given datetime. Returns ``float`` (seconds).
+* ``julian_epoch(py_datetime)`` — Get the Julian epoch in TT for a given datetime as a year number (``2016.0`` for J2016.0). Returns ``float``.
 * ``get_ut1_utc_offset(py_datetime)`` — Get UT1-UTC offset for a given datetime. Returns ``float`` (seconds).
 * ``is_ut1_available()`` — Check if UT1 data is available. Returns ``bool``.
 * ``init_ut1_provider()`` — Initialize UT1 provider. Returns ``bool`` indicating success.
@@ -806,6 +810,55 @@ Functions
   right ascension of the ascending node as zero and argument of periapsis as
   longitude of periapsis; circular equatorial states report both undefined
   orientation angles as zero and true anomaly as true longitude.
+
+**Sky Directions and Attitudes**
+
+These Rust helpers take and return angles in degrees, accept scalars or arrays
+and follow NumPy broadcasting. Vectors and matrices are in the ICRS/GCRS axes.
+The CPU path uses double precision. With ``RUST_EPHEM_GPU=1``, batches of
+131,072 or more broadcast results use single-precision CubeCL kernels with
+double-precision CPU checks near singularities. Each helper accepts a
+keyword-only ``dtype`` argument. The default is ``np.float64``. Passing
+``dtype=np.float32`` casts the batch inputs to single precision before
+calculation and returns single-precision results. CPU checks use those
+rounded inputs. For full double precision, use the default dtype and leave
+GPU execution disabled. When a helper returns several arrays, they can be
+strided views of a single allocation.
+
+* ``radec_to_unit_vector(ra_deg, dec_deg)`` — Unit vectors of shape ``(..., 3)`` toward the given coordinates.
+* ``unit_vector_to_radec(vectors)`` — ``(ra_deg, dec_deg)`` of vectors of shape ``(..., 3)``, which need not be normalised. RA is in [0, 360) and is 0 at a pole.
+* ``angular_separation(ra1_deg, dec1_deg, ra2_deg, dec2_deg)`` — Angle between two directions in [0, 180], accurate for very small and near-180° separations.
+* ``position_angle(ra1_deg, dec1_deg, ra2_deg, dec2_deg)`` — Position angle in [0, 360) of point 2 as seen from point 1, measured east of north.
+* ``attitude_matrix(ra_deg, dec_deg, roll_deg)`` — Rotation matrices of shape ``(..., 3, 3)`` whose columns are the body +X, +Y and +Z axes, so ``matrix @ v`` takes a body-frame vector to the sky.
+* ``attitude_from_matrix(matrix)`` — ``(ra_deg, dec_deg, roll_deg)`` of such matrices, the inverse of ``attitude_matrix``. RA and roll are in [0, 360). At a pole RA is 0 and the roll is measured from the east and north of RA 0.
+* ``instrument_attitude(ra_deg, dec_deg, roll_deg, mounting)`` — Instrument RA, Dec and roll for one fixed 3×3 rotation whose columns are the instrument axes in the spacecraft frame. Equivalent to ``attitude_from_matrix(attitude_matrix(ra_deg, dec_deg, roll_deg) @ mounting)`` without storing intermediate matrices. The mounting is validated once per call.
+
+When a mounting points the instrument at a celestial pole, RA and roll
+are coupled. Rounding in the matrix product can change the individual
+angles. Compare the reconstructed rotations in this case.
+
+An attitude ``(ra_deg, dec_deg, roll_deg)`` uses the same convention as
+``target_roll`` on the constraints (see :ref:`spacecraft-roll`): body +X is the
+boresight, at zero roll body +Y points to local east and body +Z to local
+north, and roll is right-handed about +X, so a positive roll turns +Y from east
+toward north and +Z from north toward west. A polygon field of view has +u
+along body +Y and +v along body +Z.
+
+.. code-block:: python
+
+    import numpy as np
+    import rust_ephem as re
+
+    # Sky position seen 2° along +u and 1° along +v of a polygon field
+    body = [1.0, np.tan(np.radians(2.0)), np.tan(np.radians(1.0))]
+    ra, dec = re.unit_vector_to_radec(re.attitude_matrix(120.0, -30.0, 45.0) @ body)
+
+    # Attitude of an instrument mounted at ``mounting`` on that spacecraft
+    mounting = np.eye(3)  # columns: instrument +X, +Y, +Z in the body frame
+    ra_i, dec_i, roll_i = re.instrument_attitude(120.0, -30.0, 45.0, mounting)
+
+``BoresightOffsetConstraint.from_matrix(constraint, mounting)`` builds the
+offset that evaluates ``constraint`` at that instrument attitude.
 
 **TLE Fetching**
 

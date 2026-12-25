@@ -25,6 +25,7 @@ Before you begin, ensure you have the following installed:
 - **Python 3.10 or later**: [Download Python](https://www.python.org/downloads/)
 - **Rust 1.70 or later**: [Install Rust](https://rustup.rs/)
 - **Git**: [Install Git](https://git-scm.com/downloads)
+- **[uv](https://docs.astral.sh/uv/)** and **Bash** for the mypy hook
 
 ### Setting Up Your Development Environment
 
@@ -80,6 +81,7 @@ Before you begin, ensure you have the following installed:
    - **Rust linting** with `clippy`
    - **Python linting** with `ruff`
    - **Python formatting** with `ruff format`
+   - **Python type checking** with `mypy`
    - **YAML validation**
    - **Prevention of commits to main branch**
    - **Trailing whitespace removal**
@@ -258,11 +260,15 @@ cargo check
 
 ### Type Checking
 
-Use `mypy` for type checking Python code:
+Run the mypy hook to check the package and tests as CI does.
 
 ```bash
-mypy rust_ephem/
+prek run mypy --all-files
 ```
+
+The hook uses `uv` to resolve the `test` and `dev` extras under Python 3.10
+in an isolated environment. This keeps dependency types, including NumPy's,
+consistent with CI even when your development environment uses newer versions.
 
 ## Pull Request Process
 
