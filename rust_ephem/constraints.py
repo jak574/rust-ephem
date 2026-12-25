@@ -2797,11 +2797,21 @@ class SampledConstraint(RustConstraintMixin):
 
     @field_validator("times", mode="before")
     @classmethod
-    def _sample_times(cls, values: Any) -> list[datetime | str]:
+    def _sample_times(cls, values: Any) -> Sequence[datetime | str]:
         if not isinstance(values, (list, tuple, np.ndarray)) or (
             isinstance(values, np.ndarray) and values.ndim != 1
         ):
             raise ValueError("times must be a one-dimensional sequence")
+        # Pydantic already copies these into an immutable tuple. Avoid a
+        # second Python list for the common all-datetime input.
+        if isinstance(values, (list, tuple)) and all(
+            isinstance(value, datetime) for value in values
+        ):
+            return values
+        if isinstance(values, np.ndarray) and values.dtype.kind == "M":
+            if np.isnat(values).any():
+                raise ValueError("times cannot contain NaT")
+            return np.datetime_as_string(values, unit="us", timezone="UTC").tolist()
         times: list[datetime | str] = []
         for value in values:
             if isinstance(value, np.datetime64):
@@ -2818,23 +2828,31 @@ class SampledConstraint(RustConstraintMixin):
 
     @field_validator("violated", mode="before")
     @classmethod
-    def _sample_flags(cls, values: Any) -> list[bool]:
-        if (
-            not isinstance(values, (list, tuple, np.ndarray))
-            or (isinstance(values, np.ndarray) and values.ndim != 1)
-            or not all(isinstance(v, (bool, np.bool_)) for v in values)
-        ):
-            raise ValueError("violated must contain only booleans")
-        return [bool(v) for v in values]
+    def _sample_flags(cls, values: Any) -> Sequence[bool]:
+        if isinstance(values, np.ndarray) and values.ndim == 1:
+            values = values.tolist()
+        if isinstance(values, (list, tuple)):
+            if all(isinstance(v, bool) for v in values):
+                return values
+            if all(isinstance(v, (bool, np.bool_)) for v in values):
+                return [bool(v) for v in values]
+        raise ValueError("violated must contain only booleans")
 
     @model_validator(mode="after")
     def validate_samples(self) -> SampledConstraint:
         if len(self.times) != len(self.violated):
             raise ValueError("times and violated must have the same length")
         # Compared as instants, as the evaluator does.
-        instants = [time.astimezone(timezone.utc) for time in self.times]
-        if any(instants[i] <= instants[i - 1] for i in range(1, len(instants))):
-            raise ValueError("times must be strictly increasing")
+        previous = None
+        for sample in self.times:
+            instant = (
+                sample
+                if sample.tzinfo is timezone.utc
+                else sample.astimezone(timezone.utc)
+            )
+            if previous is not None and instant <= previous:
+                raise ValueError("times must be strictly increasing")
+            previous = instant
         return self
 
 

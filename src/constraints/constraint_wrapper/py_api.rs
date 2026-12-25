@@ -2586,9 +2586,13 @@ impl PyConstraint {
         }
         // A scalar roll overrides the same leaves as a per-sample roll.
         // Keep the cached evaluator, including any long sample series.
-        let target_rolls = target_roll
-            .map(|roll| vec![Some(roll); ras.len()])
-            .or(target_rolls);
+        let target_rolls = if self.evaluator.ignores_explicit_roll() {
+            None
+        } else {
+            target_roll
+                .map(|roll| vec![Some(roll); ras.len()])
+                .or(target_rolls)
+        };
         // The roll semantics of `evaluate_elementwise`: a sample without a roll
         // on a roll-dependent tree is violated only if it is at every roll.
         let evaluate = |ephem: &dyn EphemerisBase, ras: &[f64], decs: &[f64], rows: &[usize]| {

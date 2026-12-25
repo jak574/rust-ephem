@@ -694,3 +694,40 @@ def test_mixed_tree_reuses_samples_at_different_rolls(
         track.constraint_array, expected_track.constraint_array
     )
     assert track.constraint_name == expected_track.constraint_name
+    assert track.cause_value_keys == expected_track.cause_value_keys
+    for name, expected in expected_track.constraint_values.items():
+        np.testing.assert_allclose(track.constraint_values[name], expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("apparent", [False, True])
+def test_circular_catalogue_track_ignores_roll_but_validates_it(
+    orbit: rust_ephem.TLEEphemeris, apparent: bool
+) -> None:
+    tree = _orbit_steps() | rust_ephem.BrightStarConstraint(
+        stars=[(45.0, 10.0)], fov_radius=1.0
+    )
+    ras = [45.0, 120.0, 45.0, 120.0]
+    decs = [10.0] * len(ras)
+    times = [orbit.timestamp[i] for i in (0, 2, 17, 34)]
+    expected = tree.evaluate_moving_body(orbit, ras, decs, times, apparent=apparent)
+    assert list(expected.constraint_array) == [True, False, True, False]
+    for rolled in (
+        tree.evaluate_moving_body(
+            orbit, ras, decs, times, target_roll=17.0, apparent=apparent
+        ),
+        tree.evaluate_moving_body(
+            orbit,
+            ras,
+            decs,
+            times,
+            target_rolls=[0.0, None, 18.0, -25.0],
+            apparent=apparent,
+        ),
+    ):
+        np.testing.assert_array_equal(
+            rolled.constraint_array, expected.constraint_array
+        )
+        assert rolled.constraint_values == expected.constraint_values
+        assert rolled.cause_value_keys == expected.cause_value_keys
+    with pytest.raises(ValueError, match="target_rolls"):
+        tree.evaluate_moving_body(orbit, ras, decs, times, target_rolls=[17.0])
