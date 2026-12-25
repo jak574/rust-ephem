@@ -27,6 +27,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     TypeAdapter,
     computed_field,
+    field_serializer,
     field_validator,
     model_serializer,
     model_validator,
@@ -91,6 +92,12 @@ class ConstraintResult(BaseModel):
     )
     constraint_name: str = Field(..., description="Name/description of the constraint")
 
+    # Keep windows supplied by a serialized result. Native results derive
+    # them lazily, and only the computed field is included in output.
+    saved_visibility: list[VisibilityWindowResult] | None = Field(
+        default=None, validation_alias="visibility", exclude=True, repr=False
+    )
+
     # Backing store for lazy access to timestamps/constraint_array/visibility.
     # Set via the _from_rust_result factory below, not through __init__: pydantic
     # (via PEP 681 dataclass_transform) synthesizes ConstraintResult's __init__
@@ -130,6 +137,7 @@ class ConstraintResult(BaseModel):
                 ],
                 "all_satisfied": all_satisfied,
                 "constraint_name": rust_result.constraint_name,
+                "saved_visibility": None,
             },
         )
         object.__setattr__(
@@ -202,7 +210,7 @@ class ConstraintResult(BaseModel):
     def visibility(self) -> list[VisibilityWindowResult]:
         """Visibility windows when the constraint is satisfied (target visible)."""
         if self._rust_result_ref is None:
-            return []
+            return self.saved_visibility or []
         return [
             VisibilityWindowResult(
                 start_time=window.start_time,
@@ -213,6 +221,14 @@ class ConstraintResult(BaseModel):
             )
             for window in self._rust_result_ref.visibility
         ]
+
+    @field_serializer("visibility")
+    def _serialize_visibility(
+        self, windows: list[VisibilityWindowResult]
+    ) -> list[VisibilityWindowResult] | None:
+        if self._rust_result_ref is None and self.saved_visibility is None:
+            return None
+        return windows
 
     def total_violation_duration(self) -> float:
         """Get the total duration of violations in seconds."""

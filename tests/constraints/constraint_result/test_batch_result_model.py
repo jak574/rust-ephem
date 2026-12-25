@@ -85,19 +85,25 @@ def test_visibility_is_serialized(results: list[ConstraintResult]) -> None:
     assert [
         (w["duration_seconds"], w["start_cause"], w["end_cause"]) for w in dumped
     ] == [(w.duration_seconds, w.start_cause, w.end_cause) for w in windows]
-    # A result parsed back has the violations; its windows are not rebuilt.
-    assert ConstraintResult.model_validate(result.model_dump()).violations == (
-        result.violations
-    )
+    restored = ConstraintResult.model_validate_json(result.model_dump_json())
+    assert restored.visibility == windows
+    assert restored.model_dump() == result.model_dump()
+
+
+def test_missing_visibility_is_distinct_from_no_windows() -> None:
+    result = ConstraintResult(violations=[], all_satisfied=True, constraint_name="sun")
+    assert json.loads(result.model_dump_json())["visibility"] is None
+    empty = ConstraintResult.model_validate({**result.model_dump(), "visibility": []})
+    assert empty.model_dump()["visibility"] == []
 
 
 def test_visibility_is_in_the_serialization_schema() -> None:
     schema = ConstraintResult.model_json_schema(mode="serialization")
-    assert schema["properties"]["visibility"]["items"] == {
+    assert schema["properties"]["visibility"]["anyOf"][0]["items"] == {
         "$ref": "#/$defs/VisibilityWindowResult"
     }
     assert "visibility" in schema["required"]
-    assert "visibility" not in ConstraintResult.model_json_schema()["properties"]
+    assert {"type": "null"} in schema["properties"]["visibility"]["anyOf"]
 
 
 def test_shared_batch_data_is_per_result(results: list[ConstraintResult]) -> None:

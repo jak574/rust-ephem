@@ -227,7 +227,7 @@ impl VisibilityWindow {
         let start_dt = python_datetime_to_utc(self.start_time.bind(py))?;
         let end_dt = python_datetime_to_utc(self.end_time.bind(py))?;
         let duration = end_dt.signed_duration_since(start_dt);
-        Ok(duration.num_seconds() as f64)
+        Ok(duration.as_seconds_f64())
     }
 }
 

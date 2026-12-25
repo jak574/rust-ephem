@@ -212,6 +212,9 @@ from rust_ephem.constraints import (
     TransparencyLevel as TransparencyLevel,
 )
 from rust_ephem.constraints import (
+    VisibilityWindowResult as VisibilityWindowResult,
+)
+from rust_ephem.constraints import (
     XorConstraint as XorConstraint,
 )
 from rust_ephem.constraints import (
@@ -323,6 +326,7 @@ __all__ = [
     "TLEEphemeris",
     "TransparencyLevel",
     "VisibilityWindow",
+    "VisibilityWindowResult",
     "XorConstraint",
     "angular_separation",
     "attitude_from_matrix",

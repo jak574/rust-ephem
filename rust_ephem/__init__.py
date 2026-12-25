@@ -74,6 +74,7 @@ from .constraints import (
     StrayLightStatus,
     SunConstraint,
     TransparencyLevel,
+    VisibilityWindowResult,
     XorConstraint,
     visibility_windows_from_flags,
 )
@@ -156,6 +157,7 @@ __all__ = [
     "TLERecord",
     "TransparencyLevel",
     "VisibilityWindow",
+    "VisibilityWindowResult",
     "XorConstraint",
     "angular_separation",
     "attitude_from_matrix",

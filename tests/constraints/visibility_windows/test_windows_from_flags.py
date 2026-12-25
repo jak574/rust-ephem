@@ -11,6 +11,7 @@ from rust_ephem import (
     EarthLimbConstraint,
     SunConstraint,
     TLEEphemeris,
+    VisibilityWindowResult,
     visibility_windows_from_flags,
 )
 
@@ -88,3 +89,10 @@ def test_invalid_input_is_rejected() -> None:
         visibility_windows_from_flags(TIMES, VISIBLE, {"wind": [True]})
     with pytest.raises(ValueError, match="one-dimensional"):
         visibility_windows_from_flags(TIMES, [VISIBLE])
+
+
+def test_fractional_window_duration() -> None:
+    times = [BEGIN, BEGIN + timedelta(microseconds=500123)]
+    (window,) = visibility_windows_from_flags(times, [True, True])
+    assert isinstance(window, VisibilityWindowResult)
+    assert window.duration_seconds == pytest.approx(0.500123)

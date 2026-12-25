@@ -3323,9 +3323,9 @@ Result of constraint evaluation containing all violation information.
    ``model_dump_json()`` contain ``violations``, ``all_satisfied``,
    ``constraint_name`` and the ``visibility`` windows, and
    ``model_json_schema(mode="serialization")`` describes them, so a result can
-   be returned from a web API as it is. The windows are derived from the
-   evaluation: a result parsed back from its JSON has the violations but an
-   empty ``visibility``.
+   be returned from a web API as it is. Parsing that JSON preserves the windows.
+   A result constructed without window data serializes ``visibility`` as
+   ``null``. An empty list means the evaluation found no visible samples.
 
    .. code-block:: python
 
