@@ -433,6 +433,13 @@ def test_proper_bright_star_grid_across_times(leo: Any, mixed: bool, n: int) -> 
     args = (leo, ras, decs)
     grid = constraint.evaluate_grid(*args, times=times, **kw)
     np.testing.assert_array_equal(grid.constraint_array, flags)
+    # A circular catalogue ignores commanded roll, even when several
+    # targets share a block and a roll group.
+    rolled = constraint.evaluate_grid(*args, times=times, target_rolls=[13.0] * n, **kw)
+    np.testing.assert_array_equal(rolled.constraint_array, flags)
+    assert rolled.cause_value_keys == grid.cause_value_keys
+    for key, mask in grid.component_violated.items():
+        np.testing.assert_array_equal(rolled.component_violated[key], mask)
     for key, values in grid.constraint_values.items():
         np.testing.assert_allclose(
             values, np.stack([col[1][key] for col in columns], axis=1), atol=1e-10

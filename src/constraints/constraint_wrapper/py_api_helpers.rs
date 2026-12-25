@@ -872,7 +872,11 @@ impl PyConstraint {
         let mut violated = ndarray::Array2::from_elem((n_targets, n_times), false);
         let mut named: HashMap<String, ndarray::Array2<bool>> = HashMap::new();
         let mut values: HashMap<String, ndarray::Array2<f64>> = HashMap::new();
-        if n_targets > n_times {
+        // Proper directions in a roll-independent catalogue tree use the
+        // same paired kernel on either side of a square grid. Bound the
+        // temporary arrays by batching whole targets as in apparent_mask_paired.
+        let paired_catalogue = target_apparent && evaluator.ignores_explicit_roll();
+        if n_targets > n_times && !paired_catalogue {
             // Wide: one time at a time, every target corrected for it.
             for (column, aberration) in aberrations.iter().enumerate() {
                 let correct = |(&ra, &dec): (&f64, &f64)| {
@@ -920,49 +924,53 @@ impl PyConstraint {
                 }
             }
         } else {
-            // Long: one target at a time, corrected for every time and
-            // evaluated as paired elements.
-            let local: Vec<usize> = (0..n_times).collect();
-            let rolls = target_roll.map(|roll| vec![Some(roll); n_times]);
-            for (row, (&ra, &dec)) in target_ras.iter().zip(target_decs).enumerate() {
-                let (ras, decs): (Vec<f64>, Vec<f64>) = aberrations
-                    .iter()
-                    .map(|aberration| {
-                        if target_apparent {
-                            (ra, dec)
-                        } else {
-                            aberration.apply_radec_deg(ra, dec)
-                        }
-                    })
-                    .unzip();
+            let block = if paired_catalogue {
+                (APPARENT_PAIRED_BLOCK_CELLS / n_times).clamp(1, n_targets)
+            } else {
+                1
+            };
+            let local: Vec<usize> = (0..block).flat_map(|_| 0..n_times).collect();
+            let rolls = target_roll
+                .filter(|_| !paired_catalogue)
+                .map(|roll| vec![Some(roll); n_times]);
+            for first in (0..n_targets).step_by(block) {
+                let end = (first + block).min(n_targets);
+                let cells = first * n_times..end * n_times;
+                let (ras, decs): (Vec<f64>, Vec<f64>) = if target_apparent {
+                    (first..end)
+                        .flat_map(|i| std::iter::repeat_n((target_ras[i], target_decs[i]), n_times))
+                        .unzip()
+                } else {
+                    // A catalogue target is corrected once per observation.
+                    aberrations
+                        .iter()
+                        .map(|a| a.apply_radec_deg(target_ras[first], target_decs[first]))
+                        .unzip()
+                };
                 let evaluation = evaluate_elements(
                     evaluator,
                     &view,
                     &ras,
                     &decs,
-                    &local,
+                    &local[..cells.len()],
                     rolls.as_deref(),
                     n_roll_samples,
                     true,
                 )?;
-                for (cell, flag) in violated.row_mut(row).iter_mut().zip(evaluation.violated) {
-                    *cell = flag;
-                }
+                // The outputs are allocated above in target-major order.
+                violated.as_slice_mut().unwrap()[cells.clone()]
+                    .copy_from_slice(&evaluation.violated);
                 for (key, flags) in evaluation.named {
                     let array = named
                         .entry(key)
                         .or_insert_with(|| ndarray::Array2::from_elem((n_targets, n_times), false));
-                    for (cell, flag) in array.row_mut(row).iter_mut().zip(flags) {
-                        *cell = flag;
-                    }
+                    array.as_slice_mut().unwrap()[cells.clone()].copy_from_slice(&flags);
                 }
                 for (key, numbers) in evaluation.values {
                     let array = values.entry(key).or_insert_with(|| {
                         ndarray::Array2::from_elem((n_targets, n_times), f64::NAN)
                     });
-                    for (cell, number) in array.row_mut(row).iter_mut().zip(numbers) {
-                        *cell = number;
-                    }
+                    array.as_slice_mut().unwrap()[cells.clone()].copy_from_slice(&numbers);
                 }
             }
         }
