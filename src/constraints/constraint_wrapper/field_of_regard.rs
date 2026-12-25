@@ -125,6 +125,7 @@ pub(super) fn instantaneous_field_of_regard_impl<F>(
     n_points: usize,
     n_roll_samples: usize,
     apparent: bool,
+    target_roll: Option<f64>,
     evaluator: &dyn ConstraintEvaluator,
     parse_times_to_indices: F,
 ) -> PyResult<f64>
@@ -192,7 +193,31 @@ where
 
     let sky_samples = cached_fibonacci_sphere_radec(n_points);
 
+    let evaluate_sky = |ephem: &dyn EphemerisBase, row: usize| -> PyResult<Vec<bool>> {
+        if let Some(roll) = target_roll.filter(|_| !evaluator.ignores_explicit_roll()) {
+            // A fixed spacecraft roll can override pinned leaves. A roll
+            // from the free sweep must instead preserve their orientation.
+            let (ras, decs) =
+                crate::utils::vector_math::unit_vectors_to_radec_batch(&sky_samples.unit_vectors);
+            let mask = evaluator.in_constraint_batch_at_roll(
+                ephem,
+                &ras,
+                &decs,
+                Some(&[row]),
+                crate::constraints::core::EvaluationRoll::Fixed(roll),
+            )?;
+            return Ok(mask.column(0).to_vec());
+        }
+        evaluator.field_of_regard_violated_batch(
+            ephem,
+            &sky_samples.unit_vectors,
+            row,
+            n_roll_samples,
+        )
+    };
+
     let evaluate_batch = |ephem: &dyn EphemerisBase| -> PyResult<Vec<bool>> {
+        evaluator.validate_time_coverage(ephem, Some(&[eval_index]))?;
         if apparent {
             // The sky samples are directions as the observer sees them, so only
             // the bodies need placing: the field of regard is the solid angle
@@ -201,19 +226,9 @@ where
                 ephem,
                 &[eval_index],
             )?;
-            return evaluator.field_of_regard_violated_batch(
-                &view,
-                &sky_samples.unit_vectors,
-                0,
-                n_roll_samples,
-            );
+            return evaluate_sky(&view, 0);
         }
-        evaluator.field_of_regard_violated_batch(
-            ephem,
-            &sky_samples.unit_vectors,
-            eval_index,
-            n_roll_samples,
-        )
+        evaluate_sky(ephem, eval_index)
     };
 
     let violated: Vec<bool> = if let Ok(ephem) = bound.extract::<PyRef<TLEEphemeris>>() {

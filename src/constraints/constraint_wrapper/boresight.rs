@@ -845,6 +845,14 @@ impl ConstraintEvaluator for BoresightOffsetEvaluator {
         .map(Some)
     }
 
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraint.validate_time_coverage(ephemeris, indices)
+    }
+
     fn is_target_dependent(&self) -> bool {
         self.constraint.is_target_dependent()
     }

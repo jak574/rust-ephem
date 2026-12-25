@@ -307,6 +307,39 @@ impl SolarRollEvaluator {
 }
 
 impl ConstraintEvaluator for SolarRollEvaluator {
+    // Track evaluation also needs the optimum for constraint_values. Compute
+    // it once per sample, including when a sampled schedule is a sibling.
+    fn evaluate_diagonal_at_rolls(
+        &self,
+        ephemeris: &dyn EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        indices: Option<&[usize]>,
+        rolls: &[Option<f64>],
+    ) -> PyResult<Option<super::diagonal::DiagonalEvaluation>> {
+        if self.roll_deg.is_none() && rolls.iter().any(Option::is_none) {
+            return Ok(None);
+        }
+        let rows = super::diagonal::time_indices(ephemeris, ras, decs, indices)?;
+        let suns = Self::sun_units(ephemeris, Some(&rows))?;
+        let (violated, optima) = super::diagonal::each_element(rows.len(), |i| {
+            let target = radec_to_unit(ras[i], decs[i]);
+            let optimum = solar_optimal_roll_deg(&target, &suns[i], self.panel_normal);
+            let violated = rolls[i].or(self.roll_deg).is_some_and(|roll| {
+                !roll_is_unconstrained(&target, &suns[i], self.panel_normal)
+                    && circular_diff_deg(roll, optimum) > self.tolerance_deg
+            });
+            (violated, optimum)
+        })
+        .into_iter()
+        .unzip();
+        Ok(Some(super::diagonal::DiagonalEvaluation::leaf(
+            &self.name(),
+            violated,
+            HashMap::from([("solar_optimal_roll_deg".into(), optima)]),
+        )))
+    }
+
     fn mask_diagonal(
         &self,
         ephemeris: &dyn EphemerisBase,

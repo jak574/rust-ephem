@@ -108,8 +108,7 @@ def test_explicit_rolls_match_json_injection(
         ground_ephem_5h, ras, decs, indices=indices, target_rolls=rolls
     )
     for i, roll in enumerate(rolls):
-        # This independent implementation of roll injection remains in use by
-        # the explicit-roll FoR API; it constructs the fully configured tree.
+        # Use the original JSON roll injection as an independent reference.
         reference = cast(Any, constraint)._to_rust_constraint(target_roll=roll)
         expected = reference.evaluate(ground_ephem_5h, ras[i], decs[i], indices=indices)
         expected_mask = reference.in_constraint_batch(

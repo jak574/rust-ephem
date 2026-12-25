@@ -533,6 +533,49 @@ fn each_target_index<T: Send>(
 }
 
 impl ConstraintEvaluator for BrightStarEvaluator {
+    fn evaluate_diagonal(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        indices: Option<&[usize]>,
+    ) -> PyResult<super::diagonal::DiagonalEvaluation> {
+        let FovDefinition::Circle { cos_radius } = self.fov else {
+            return super::diagonal::evaluate(self, ephemeris, ras, decs, indices);
+        };
+        let rows = super::diagonal::time_indices(ephemeris, ras, decs, indices)?;
+        // As in catalogue_targets, only directions already corrected to the
+        // observer's frame need to be taken back. Here each pair has its own
+        // observation time, possibly repeated or out of order.
+        let catalogue: Option<(Vec<f64>, Vec<f64>)> = ephemeris
+            .target_aberrations()
+            .filter(|_| ephemeris.target_corrections().is_none())
+            .map(|aberrations| {
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, &row)| aberrations[row].remove_radec_deg(ras[i], decs[i]))
+                    .unzip()
+            });
+        let (ras, decs) = catalogue
+            .as_ref()
+            .map_or((ras, decs), |(ra, dec)| (ra.as_slice(), dec.as_slice()));
+        let best = self.nearest_cosines(ras, decs)?;
+        let violated = if self.min_stars == 1 {
+            best.iter().map(|&cosine| cosine > cos_radius).collect()
+        } else {
+            each_target(ras, decs, |ra, dec| self.is_violated(ra, dec))
+        };
+        let nearest = best
+            .into_iter()
+            .map(|c| c.clamp(-1.0, 1.0).acos().to_degrees())
+            .collect();
+        Ok(super::diagonal::DiagonalEvaluation::leaf(
+            &self.name(),
+            violated,
+            HashMap::from([("nearest_bright_star_angle_deg".into(), nearest)]),
+        ))
+    }
+
     fn fused_leaf_grid(
         &self,
         ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
@@ -572,6 +615,12 @@ impl ConstraintEvaluator for BrightStarEvaluator {
         indices: Option<&'a [usize]>,
     ) -> pyo3::PyResult<Option<super::roll_sweep::PreparedAttributedRollEvaluator<'a>>> {
         super::roll_sweep::prepare_attributed_leaf(self, ephemeris, ras, decs, indices, true)
+    }
+
+    // Only polygon fields rotate. A circle can use the paired track path
+    // even when the caller supplies a spacecraft roll for every sample.
+    fn ignores_explicit_roll(&self) -> bool {
+        matches!(self.fov, FovDefinition::Circle { .. })
     }
 
     fn name_at_roll(&self, target_roll: Option<f64>) -> String {

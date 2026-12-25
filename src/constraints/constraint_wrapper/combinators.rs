@@ -1318,6 +1318,16 @@ impl ConstraintEvaluator for AndEvaluator {
         self.constraints.iter().all(|c| c.ignores_explicit_roll())
     }
 
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraints
+            .iter()
+            .try_for_each(|child| child.validate_time_coverage(ephemeris, indices))
+    }
+
     fn is_target_dependent(&self) -> bool {
         self.constraints.iter().any(|c| c.is_target_dependent())
     }
@@ -1844,6 +1854,16 @@ impl ConstraintEvaluator for OrEvaluator {
         self.constraints.iter().all(|c| c.ignores_explicit_roll())
     }
 
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraints
+            .iter()
+            .try_for_each(|child| child.validate_time_coverage(ephemeris, indices))
+    }
+
     fn is_target_dependent(&self) -> bool {
         self.constraints.iter().any(|c| c.is_target_dependent())
     }
@@ -2325,6 +2345,14 @@ impl ConstraintEvaluator for NotEvaluator {
         self.constraint.ignores_explicit_roll()
     }
 
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraint.validate_time_coverage(ephemeris, indices)
+    }
+
     fn is_target_dependent(&self) -> bool {
         self.constraint.is_target_dependent()
     }
@@ -2726,6 +2754,16 @@ impl ConstraintEvaluator for XorEvaluator {
         self.constraints.iter().all(|c| c.ignores_explicit_roll())
     }
 
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraints
+            .iter()
+            .try_for_each(|child| child.validate_time_coverage(ephemeris, indices))
+    }
+
     fn is_target_dependent(&self) -> bool {
         self.constraints.iter().any(|c| c.is_target_dependent())
     }
@@ -3116,6 +3154,16 @@ impl ConstraintEvaluator for AtLeastEvaluator {
 
     fn ignores_explicit_roll(&self) -> bool {
         self.constraints.iter().all(|c| c.ignores_explicit_roll())
+    }
+
+    fn validate_time_coverage(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        self.constraints
+            .iter()
+            .try_for_each(|child| child.validate_time_coverage(ephemeris, indices))
     }
 
     fn is_target_dependent(&self) -> bool {

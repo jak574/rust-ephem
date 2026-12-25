@@ -13,6 +13,7 @@ use crate::constraints::moon_proximity::MoonProximityConfig;
 use crate::constraints::orbit_pole::OrbitPoleConfig;
 use crate::constraints::orbit_ram::OrbitRamConfig;
 use crate::constraints::saa::SAAConfig;
+use crate::constraints::sampled::SampledConfig;
 use crate::constraints::site_conditions::SiteConditionsConfig;
 use crate::constraints::sky_background::SkyBackgroundConfig;
 use crate::constraints::solar_roll::{default_panel_normal, SolarRollConfig};
@@ -243,6 +244,9 @@ enum ConstraintSpec {
     /// Seeing, transparency and PWV limits against supplied samples.
     #[serde(rename = "site_conditions")]
     SiteConditions(Box<SiteConditionsConfig>),
+    /// Violation flags supplied by the caller at given times.
+    #[serde(rename = "sampled")]
+    Sampled(SampledConfig),
 }
 
 impl ConstraintSpec {
@@ -611,6 +615,14 @@ impl ConstraintSpec {
                 config.validate().map_err(|message| {
                     pyo3::exceptions::PyValueError::new_err(format!(
                         "Invalid site_conditions constraint: {message}"
+                    ))
+                })?;
+                Ok(config.to_evaluator())
+            }
+            ConstraintSpec::Sampled(config) => {
+                config.validate().map_err(|message| {
+                    pyo3::exceptions::PyValueError::new_err(format!(
+                        "Invalid sampled constraint: {message}"
                     ))
                 })?;
                 Ok(config.to_evaluator())

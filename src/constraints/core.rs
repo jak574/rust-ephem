@@ -33,6 +33,7 @@ pub(crate) fn value_key_prefix(name: &str) -> String {
         "AirmassConstraint" => "airmass",
         "AltAzConstraint" => "alt_az",
         "SAAConstraint" => "saa",
+        "SampledConstraint" => "sampled",
         "SiteConditionsConstraint" => "site_conditions",
         "DaytimeConstraint" => "daytime",
         "LSTConstraint" => "lst",
@@ -848,6 +849,16 @@ pub trait ConstraintEvaluator: Send + Sync {
         Ok(None)
     }
 
+    /// Validate caller-supplied time coverage before mask evaluation can
+    /// short-circuit a subtree or discard already decided cells.
+    fn validate_time_coverage(
+        &self,
+        _ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        _indices: Option<&[usize]>,
+    ) -> PyResult<()> {
+        Ok(())
+    }
+
     /// Whether changing the pointing can change the violation mask. The router
     /// evaluates time-only trees once because a waypoint cannot clear them.
     fn is_target_dependent(&self) -> bool {
@@ -1418,77 +1429,57 @@ pub fn sweep_rolls_with_attribution(
         );
     }
 
-    let prepared = if n_roll_samples > 0 {
-        Some(super::roll_sweep::prepare_with_causes(
-            evaluator,
-            ephemeris,
-            target_ras,
-            target_decs,
-            time_indices,
-        )?)
-    } else {
-        None
+    if n_roll_samples == 0 {
+        return Ok(BatchWithCauses {
+            violated: Array2::from_elem((target_ras.len(), 0), false),
+            named: HashMap::new(),
+        });
+    }
+    let prepared = super::roll_sweep::prepare_with_causes(
+        evaluator,
+        ephemeris,
+        target_ras,
+        target_decs,
+        time_indices,
+    )?;
+    // Start with the first witness. The combined mask already tells us which
+    // cells are still blocked, so there is no separate settled grid to update.
+    let BatchWithCauses {
+        mut violated,
+        mut named,
+    } = prepared.evaluate(0.0)?;
+    let count_tags = |counts: &mut Array2<usize>, masks: &HashMap<String, Array2<bool>>| {
+        counts.fill(0);
+        for mask in masks.values() {
+            counts.zip_mut_with(mask, |count, &v| *count += usize::from(v));
+        }
     };
+    let mut best_violated_tags = Array2::zeros(violated.dim());
+    count_tags(&mut best_violated_tags, &named);
+    let mut step_counts = Array2::zeros(violated.dim());
     let roll_step = 360.0 / n_roll_samples as f64;
-    let mut violated: Option<Array2<bool>> = None;
-    let mut named: HashMap<String, Array2<bool>> = HashMap::new();
-    // Per cell: how many leaf tags were violated at the best roll seen so far, and
-    // whether that best roll actually cleared the whole tree (in which case no later
-    // roll can improve on it and the cell is settled).
-    let mut best_violated_tags: Array2<usize> = Array2::from_elem((0, 0), 0);
-    let mut settled: Array2<bool> = Array2::from_elem((0, 0), false);
-    let mut step_counts = Array2::<usize>::zeros((0, 0));
-    let mut update = Array2::from_elem((0, 0), false);
-
-    for step in 0..n_roll_samples {
-        if settled.iter().all(|&s| s) && step > 0 {
+    for step in 1..n_roll_samples {
+        if !violated.iter().any(|&blocked| blocked) {
             break;
         }
-
-        let roll_deg = step as f64 * roll_step;
-        // One traversal per roll yields both the combined mask and the leaf masks at
-        // that same roll; evaluating them separately would recompute every leaf twice.
         let BatchWithCauses {
-            violated: combined_step,
+            violated: mut update,
             named: named_step,
-        } = prepared.as_ref().unwrap().evaluate(roll_deg)?;
-
-        let (n_targets, n_times) = combined_step.dim();
-        if step == 0 {
-            best_violated_tags = Array2::from_elem((n_targets, n_times), usize::MAX);
-            settled = Array2::from_elem((n_targets, n_times), false);
-            step_counts = Array2::zeros((n_targets, n_times));
-            update = Array2::from_elem((n_targets, n_times), false);
-            named = named_step
-                .keys()
-                .map(|key| (key.clone(), Array2::from_elem((n_targets, n_times), false)))
-                .collect();
-        }
-
-        match violated {
-            None => violated = Some(combined_step.clone()),
-            Some(ref mut acc) => acc.zip_mut_with(&combined_step, |x, &y| *x &= y),
-        }
-
-        // Traverse contiguous masks once per leaf. Looking up every leaf tag
-        // inside the target/time loop otherwise performs millions of hash-map
-        // lookups per sweep, even when most witness rolls never improve.
-        step_counts.fill(0);
-        for mask in named_step.values() {
-            step_counts.zip_mut_with(mask, |count, &v| *count += usize::from(v));
-        }
-        ndarray::Zip::from(&mut settled)
-            .and(&combined_step)
+        } = prepared.evaluate(step as f64 * roll_step)?;
+        count_tags(&mut step_counts, &named_step);
+        // Reuse this step's mask for the witness updates. Keep the first
+        // satisfying roll, or the first roll with the fewest violated tags.
+        ndarray::Zip::from(&mut violated)
+            .and(&mut update)
             .and(&step_counts)
             .and(&mut best_violated_tags)
-            .and(&mut update)
-            .for_each(|settled, &violated, &count, best, update| {
-                let satisfied = !violated;
-                *update = !*settled && (satisfied || count < *best);
-                if *update {
+            .for_each(|blocked, candidate, &count, best| {
+                let replace = *blocked && (!*candidate || count < *best);
+                if replace {
+                    *blocked = *candidate;
                     *best = count;
-                    *settled = satisfied;
                 }
+                *candidate = replace;
             });
         for (key, arr) in &mut named {
             if let Some(step_arr) = named_step.get(key) {
@@ -1503,10 +1494,7 @@ pub fn sweep_rolls_with_attribution(
         }
     }
 
-    Ok(BatchWithCauses {
-        violated: violated.unwrap_or_else(|| Array2::from_elem((target_ras.len(), 0), false)),
-        named,
-    })
+    Ok(BatchWithCauses { violated, named })
 }
 
 /// Macro to generate common methods for proximity evaluators

@@ -193,6 +193,8 @@ impl PyConstraint {
                         )));
                     }
                 }
+                self.evaluator
+                    .validate_time_coverage(source, indices.as_deref())?;
                 return f(source, indices.clone());
             };
             let source_times = source.data().times.as_deref().ok_or_else(|| {
@@ -200,9 +202,12 @@ impl PyConstraint {
             })?;
             let locations = locate_times(source_times, times)?;
             if let Ok(exact) = locations.iter().copied().collect::<Result<Vec<_>, _>>() {
+                self.evaluator
+                    .validate_time_coverage(source, Some(&exact))?;
                 return f(source, Some(exact));
             }
             let sampled = SampledEphemeris::new(source, times, &locations)?;
+            self.evaluator.validate_time_coverage(&sampled, None)?;
             f(&sampled, None)
         })
     }
@@ -360,6 +365,8 @@ impl PyConstraint {
             target_ras.len(),
             times,
             |ephem, indices, element_times| {
+                self.evaluator
+                    .validate_time_coverage(ephem, Some(indices))?;
                 if apparent {
                     // One apparent row per distinct time; each target is aberrated
                     // for the observer state of its own time.
