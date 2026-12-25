@@ -59,6 +59,9 @@ from rust_ephem._rust_ephem import (
     get_tai_utc_offset as get_tai_utc_offset,
 )
 from rust_ephem._rust_ephem import (
+    get_tt_utc_offset as get_tt_utc_offset,
+)
+from rust_ephem._rust_ephem import (
     get_ut1_utc_offset as get_ut1_utc_offset,
 )
 from rust_ephem._rust_ephem import (
@@ -78,6 +81,9 @@ from rust_ephem._rust_ephem import (
 )
 from rust_ephem._rust_ephem import (
     is_ut1_available as is_ut1_available,
+)
+from rust_ephem._rust_ephem import (
+    julian_epoch as julian_epoch,
 )
 from rust_ephem.bright_stars import (
     get_bright_stars as get_bright_stars,
@@ -216,6 +222,27 @@ from .ephemeris import (
 from .ephemeris import (
     EphemerisType as EphemerisType,
 )
+from .geometry import (
+    angular_separation as angular_separation,
+)
+from .geometry import (
+    attitude_from_matrix as attitude_from_matrix,
+)
+from .geometry import (
+    attitude_matrix as attitude_matrix,
+)
+from .geometry import (
+    instrument_attitude as instrument_attitude,
+)
+from .geometry import (
+    position_angle as position_angle,
+)
+from .geometry import (
+    radec_to_unit_vector as radec_to_unit_vector,
+)
+from .geometry import (
+    unit_vector_to_radec as unit_vector_to_radec,
+)
 from .orbital_elements import (
     WGS72_EARTH_MU_KM3_S2 as WGS72_EARTH_MU_KM3_S2,
 )
@@ -294,6 +321,9 @@ __all__ = [
     "TransparencyLevel",
     "VisibilityWindow",
     "XorConstraint",
+    "angular_separation",
+    "attitude_from_matrix",
+    "attitude_matrix",
     "constraint_to_toml_document",
     "constraint_to_toml_string",
     "download_planetary_ephemeris",
@@ -303,15 +333,21 @@ __all__ = [
     "get_eop_provenance",
     "get_polar_motion",
     "get_tai_utc_offset",
+    "get_tt_utc_offset",
     "get_ut1_utc_offset",
     "init_eop_provider",
     "init_planetary_ephemeris",
     "init_ut1_provider",
+    "instrument_attitude",
     "is_eop_available",
     "is_planetary_ephemeris_initialized",
     "is_ut1_available",
+    "julian_epoch",
     "load_constraint_toml",
     "osculating_elements_from_state",
     "parse_constraint_toml",
+    "position_angle",
+    "radec_to_unit_vector",
+    "unit_vector_to_radec",
     "write_constraint_toml",
 ]

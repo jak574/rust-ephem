@@ -81,7 +81,7 @@ limit. Other Python libraries and background I/O threads have their own settings
 
 ## Optional GPU compute
 
-The Rust extension uses CubeCL for large constraint batches. Supported masks
+The Rust extension uses CubeCL for large geometry and constraint batches. Supported masks
 include Sun, Moon, Moon limb, Earth limb, lunar phase with distance limits,
 orbit RAM and pole, airmass, altitude/azimuth, fixed solar roll, and circular
 or polygonal body fields of view. Circular bright-star fields also support GPU
@@ -125,6 +125,33 @@ With `RUST_EPHEM_GPU` unset or set to `0`, rust-ephem runs its native Rust CPU
 implementation. To run CubeCL kernels on the CPU, build with `cubecl-cpu` and
 set both `RUST_EPHEM_GPU=1` and `RUST_EPHEM_CUBECL_BACKEND=cpu`.
 
+Set `RUST_EPHEM_GPU=auto` to keep simple geometric direction masks on
+the native CPU while sending eligible combinations and large row summaries
+to the selected GPU. With the CubeCL CPU backend, auto mode keeps all three
+on native Rust. Other kernels follow the usual dispatch thresholds. These
+choices use fixed thresholds measured on Apple Silicon. To compare on your
+machine, run the following command with and without `--auto`.
+
+```sh
+python scripts/benchmark_cubecl_backends.py --auto --backends wgpu metal \
+  --cases sun-mask satellite-mixed-mask 'day-mixed-*'
+```
+
+The sky direction and attitude helpers run in Rust. With
+`RUST_EPHEM_GPU=1`, they use CubeCL from 131,072 broadcast results per call.
+The kernels compute in single precision. The helpers default to NumPy
+`float64` inputs and outputs. Pass `dtype=np.float32` with single-precision
+arrays to avoid converting them to double precision for transfer.
+For a fixed instrument mounting, `instrument_attitude(ra, dec, roll, mounting)`
+applies the rotation and returns the three instrument angles in one pass,
+without allocating a batch of 3×3 matrices.
+Each kernel reports the row indices of sensitive cases such as poles and
+very small separations. Rust recomputes those rows in double precision.
+If more than 4,096 rows in a tile need correction, Rust recomputes the
+whole tile in parallel. Leave GPU execution disabled for full double precision.
+The single mounting matrix in `BoresightOffsetConstraint.from_matrix` always
+uses the Rust CPU implementation.
+
 With GPU execution enabled, the usual
 `in_constraint_batch` API dispatches airmass, altitude/azimuth, fixed solar
 roll, and polygonal body masks from 131,072 target/time pairs. The other
@@ -133,6 +160,20 @@ Earth-limb masks near Earth, the GPU screens angular limits and Rust applies
 the full apparent-place correction near a boundary. Altitude/azimuth masks
 similarly use the SOFA calculation near the limits. Polygon candidates are
 checked against the original vertices.
+
+Large constraint batches queue the next tile before waiting for the current
+one and return results in target and epoch order. Metal and wgpu reuse
+identical packed inputs up to 512 KiB each, retaining at most 3 MiB per
+thread on the host and another 3 MiB on each device.
+
+Geometric expressions with up to five direction tests can combine AND, OR
+and NOT in one pass. For at least 8,192 targets, 128 to 2,048 epochs and
+at least 8,388,608 target/time pairs, `violated_count` and
+`visibility_windows` can return summaries directly from the device.
+Rust recomputes rows near an angular boundary or with more than 32 windows
+in double precision. Other shapes and unsupported constraints keep the
+blockwise reduction. Constraint masks still return booleans and angle
+grids still return double-precision values.
 
 For a standalone geometric `SunConstraint.evaluate_grid` call, rust-ephem
 computes each separation and its violation flag from the same double-precision
