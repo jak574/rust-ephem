@@ -1315,6 +1315,8 @@ class Constraint:
         target_ra: float,
         target_dec: float,
         n_roll_samples: int = 360,
+        apparent: bool = False,
+        tolerance_deg: float | None = None,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals where the constraint is satisfied.
 
@@ -1330,6 +1332,14 @@ class Constraint:
         with the swept spacecraft roll; it does not change the convention of the roll
         values returned here.
 
+        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
+        of a range are sampled rolls at which the constraint is satisfied, so a lone
+        satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+        A range passing through 360° is returned as two: the first starts at 0° and
+        the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+        roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+        is, it is empty.
+
         Args:
             time: Timestamp within the ephemeris range; intermediate geometry is interpolated.
             ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, or OEMEphemeris
@@ -1337,13 +1347,24 @@ class Constraint:
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+            apparent: Measure apparent rather than geometric angles, as
+                ``in_constraint(..., apparent=True)`` does.
+            tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+                described above. With a positive value, each end next to a violated
+                sample is bisected between that sample and the satisfied one until it is
+                known to within this many degrees, and the satisfied side is returned,
+                so every end is still a satisfied roll. Refinement includes the step
+                across zero. A crossing range is split at 0° and 360°.
+                A full circle or an empty result is unchanged.
+                An island or gap narrower than the sampling step can still be missed.
 
         Returns:
             List of (min_deg, max_deg) tuples for each contiguous valid roll interval.
             Empty list if no roll is valid.
 
         Raises:
-            ValueError: If time is not found in the ephemeris.
+            ValueError: If time is not found in the ephemeris, or tolerance_deg is
+                not positive and finite.
             TypeError: If ephemeris type is not supported.
         """
 

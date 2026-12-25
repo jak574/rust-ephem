@@ -910,7 +910,7 @@ Evaluation Methods
       results = constraint.in_constraint(times_array, ephem, 83.63, 22.01)
       # Returns: [bool, bool, bool]
 
-.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360)
+.. py:method:: Constraint.roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False, tolerance_deg=None)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -926,6 +926,14 @@ Evaluation Methods
    with the swept spacecraft roll; it does not change the convention of the roll
    values returned here.
 
+   Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
+   of a range are sampled rolls at which the constraint is satisfied, so a lone
+   satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+   A range passing through 360° is returned as two: the first starts at 0° and
+   the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+   roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+   is, it is empty.
+
    :param time: A single datetime to evaluate (must exist in ephemeris).
    :type time: datetime
    :param ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
@@ -933,9 +941,21 @@ Evaluation Methods
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+   :param bool apparent: Measure apparent rather than geometric angles, exactly as
+      ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
+   :param tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+      described above. With a positive value, each end next to a violated
+      sample is bisected between that sample and the satisfied one until it is
+      known to within this many degrees, and the satisfied side is returned,
+      so every end is still a satisfied roll. Refinement includes the step
+      across zero. A crossing range is split at 0° and 360°.
+      A full circle or an empty result is unchanged.
+      An island or gap narrower than the sampling step can still be missed.
+   :type tolerance_deg: float or None
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
+   :raises ValueError: If ``tolerance_deg`` is not positive and finite
 
    **Example:**
 
@@ -948,6 +968,13 @@ Evaluation Methods
       # e.g. [(12.0, 47.0), (193.0, 228.0)]
       for lo, hi in ranges:
           print(f"Valid rolls: {lo:.1f}° – {hi:.1f}°")
+
+      # Range ends located to a millidegree rather than to the 1° sampling
+      ranges = constraint.roll_range(
+          ephem.timestamp[0], ephem,
+          target_ra=83.63, target_dec=22.01,
+          tolerance_deg=0.001,
+      )
 
 .. py:method:: Constraint.instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, apparent=False)
 
@@ -3079,7 +3106,7 @@ take a ``datetime`` only.
              for a single time, or a list of bools for multiple times.
    :rtype: bool or list[bool]
 
-.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360)
+.. py:method:: roll_range(time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=False, tolerance_deg=None)
 
    Return contiguous roll-angle intervals where the constraint is satisfied (target visible).
 
@@ -3095,6 +3122,14 @@ take a ``datetime`` only.
    with the swept spacecraft roll; it does not change the convention of the roll
    values returned here.
 
+   Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
+   of a range are sampled rolls at which the constraint is satisfied, so a lone
+   satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+   A range passing through 360° is returned as two: the first starts at 0° and
+   the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+   roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+   is, it is empty.
+
    :param time: A single datetime to evaluate (must exist in ephemeris).
    :type time: datetime
    :param ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
@@ -3102,9 +3137,21 @@ take a ``datetime`` only.
    :param float target_dec: Target declination in degrees (ICRS/J2000)
    :param int n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
       Default 360 (1° resolution).
+   :param bool apparent: Measure apparent rather than geometric angles, exactly as
+      ``in_constraint(..., apparent=True)`` does. See :ref:`apparent-angles`.
+   :param tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+      described above. With a positive value, each end next to a violated
+      sample is bisected between that sample and the satisfied one until it is
+      known to within this many degrees, and the satisfied side is returned,
+      so every end is still a satisfied roll. Refinement includes the step
+      across zero. A crossing range is split at 0° and 360°.
+      A full circle or an empty result is unchanged.
+      An island or gap narrower than the sampling step can still be missed.
+   :type tolerance_deg: float or None
    :returns: List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
       Empty list if no roll is valid.
    :rtype: list[tuple[float, float]]
+   :raises ValueError: If ``tolerance_deg`` is not positive and finite
 
 .. py:method:: instantaneous_field_of_regard(ephemeris, time=None, index=None, n_points=DEFAULT_N_POINTS, n_roll_samples=DEFAULT_N_ROLL_SAMPLES, target_roll=None, apparent=False)
 
@@ -3574,7 +3621,8 @@ Limits of the option:
   ``use_horizons=True`` a body the SPICE kernel lacks is solved from JPL
   Horizons. A supplied ``target_ras`` / ``target_decs`` track is corrected for
   deflection and aberration only, so it should already allow for light time.
-* ``roll_range()`` keeps the geometric convention.
+* ``roll_range(apparent=True)`` returns the rolls that satisfy
+  ``in_constraint(..., target_roll=roll, apparent=True)``.
 
 .. _visibility-window-cause:
 

@@ -36,7 +36,6 @@ use super::field_of_regard::DEFAULT_N_POINTS;
 use super::field_of_regard::DEFAULT_N_ROLL_SAMPLES;
 use super::json_parser::parse_constraint_json;
 use super::json_to_py::json_to_pyobject;
-use super::roll_range::run_roll_sweep;
 use crate::constraints::elementwise::{evaluate_elements, ElementwiseResult};
 use crate::constraints::grid::{GridEvaluation, GridResult};
 #[path = "py_api_helpers.rs"]
@@ -2316,6 +2315,14 @@ impl PyConstraint {
     /// only affects how its fixed instrument mounting angle combines with the swept
     /// spacecraft roll; it does not change the convention of the roll values returned here.
     ///
+    /// Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
+    /// of a range are sampled rolls at which the constraint is satisfied, so a lone
+    /// satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+    /// A range passing through 360° is returned as two: the first starts at 0° and
+    /// the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+    /// roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+    /// is, it is empty.
+    ///
     /// Args:
     ///     time (datetime): Time within the ephemeris range; geometry is interpolated between samples.
     ///     ephemeris: One of TLEEphemeris, SPICEEphemeris, GroundEphemeris, OEMEphemeris, FileEphemeris, or ParquetEphemeris
@@ -2323,15 +2330,26 @@ impl PyConstraint {
     ///     target_dec (float): Target declination in degrees (ICRS/J2000)
     ///     n_roll_samples (int, optional): Number of roll angles to sweep uniformly over
     ///         [0°, 360°). Default 360 (1° resolution).
+    ///     apparent (bool, optional): Measure apparent rather than geometric angles.
+    ///     tolerance_deg (float, optional): With ``None`` (the default) the ends are the sampled rolls
+    ///         described above. With a positive value, each end next to a violated
+    ///         sample is bisected between that sample and the satisfied one until it is
+    ///         known to within this many degrees, and the satisfied side is returned,
+    ///         so every end is still a satisfied roll. Refinement includes the step
+    ///         across zero. A crossing range is split at 0° and 360°.
+    ///         A full circle or an empty result is unchanged.
+    ///         An island or gap narrower than the sampling step can still be missed.
     ///
     /// Returns:
     ///     list[tuple[float, float]]: Contiguous ``(min_deg, max_deg)`` intervals of valid
     ///     roll angles. Empty list if no roll is valid.
     ///
     /// Raises:
-    ///     ValueError: If time is outside the sampled ephemeris range.
+    ///     ValueError: If time is outside the sampled ephemeris range, or tolerance_deg is not
+    ///         positive and finite.
     ///     TypeError: If ephemeris type is not supported.
-    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (time, ephemeris, target_ra, target_dec, n_roll_samples=360, apparent=false, tolerance_deg=None))]
     fn roll_range(
         &self,
         py: Python,
@@ -2340,59 +2358,157 @@ impl PyConstraint {
         target_ra: f64,
         target_dec: f64,
         n_roll_samples: usize,
+        apparent: bool,
+        tolerance_deg: Option<f64>,
     ) -> PyResult<Vec<(f64, f64)>> {
         if n_roll_samples == 0 {
             return Ok(Vec::new());
         }
-
-        let bound = ephemeris.bind(py);
-        let base_config: serde_json::Value = serde_json::from_str(&self.config_json)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-
-        let step = 360.0_f64 / n_roll_samples as f64;
-        // All N roll samples share the same base target; boresight nodes rotate them
-        // per-sample inside roll_sweep_vec.
-        let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
-        let target_ras = vec![target_ra; n_roll_samples];
-        let target_decs = vec![target_dec; n_roll_samples];
-
-        // Dispatch to a typed ephemeris reference, then run the vectorized sweep.
-        let violated: Vec<bool> =
-            self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
-                let time_idx = match indices {
-                    Some(indices) => *indices.first().ok_or_else(|| {
-                        pyo3::exceptions::PyValueError::new_err("No time provided")
-                    })?,
-                    None => 0,
-                };
-                run_roll_sweep(
-                    &base_config,
-                    &target_ras,
-                    &target_decs,
-                    &rolls,
-                    ephem_ref,
-                    time_idx,
-                )
-            })?;
-
-        // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.
-        let mut intervals: Vec<(f64, f64)> = Vec::new();
-        let mut i = 0;
-        while i < n_roll_samples {
-            if violated[i] {
-                i += 1;
-                continue;
-            }
-            let lo = i as f64 * step;
-            while i + 1 < n_roll_samples && !violated[i + 1] {
-                i += 1;
-            }
-            let hi = i as f64 * step;
-            intervals.push((lo, hi));
-            i += 1;
+        if tolerance_deg.is_some_and(|tolerance| !tolerance.is_finite() || tolerance <= 0.0) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "tolerance_deg must be a positive finite number",
+            ));
         }
 
-        Ok(intervals)
+        let bound = ephemeris.bind(py);
+        let step = 360.0_f64 / n_roll_samples as f64;
+        let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
+
+        self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
+            let row = match indices.as_deref() {
+                Some([row]) => *row,
+                None if ephem_ref.get_times()?.len() == 1 => 0,
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "roll_range requires exactly one time",
+                    ))
+                }
+            };
+            // The direction and time are fixed. A tree that ignores explicit
+            // roll needs just one evaluation, even for a fine sweep.
+            if self.evaluator.ignores_explicit_roll() {
+                let mask = self.mask_rows(
+                    ephem_ref,
+                    indices.as_deref(),
+                    &[target_ra],
+                    &[target_dec],
+                    None,
+                    1,
+                    apparent,
+                )?;
+                return Ok(if mask[[0, 0]] {
+                    vec![]
+                } else {
+                    vec![(0.0, rolls[n_roll_samples - 1])]
+                });
+            }
+            let violated_at = |rolls: &[f64]| -> PyResult<Vec<bool>> {
+                let ras = vec![target_ra; rolls.len()];
+                let decs = vec![target_dec; rolls.len()];
+                // Evaluate distinct geometric rolls together when supported.
+                // The apparent path already pairs rolls after correcting targets.
+                if !apparent {
+                    let fixed: Vec<_> = rolls.iter().copied().map(Some).collect();
+                    if let Some(mask) = self.evaluator.mask_diagonal(
+                        ephem_ref,
+                        &ras,
+                        &decs,
+                        Some(&vec![row; rolls.len()]),
+                        Some(&fixed),
+                    )? {
+                        return Ok(mask);
+                    }
+                }
+                let mask = self.mask_rows(
+                    ephem_ref,
+                    indices.as_deref(),
+                    &ras,
+                    &decs,
+                    Some(rolls),
+                    1,
+                    apparent,
+                )?;
+                Ok(mask.column(0).to_vec())
+            };
+            let violated = violated_at(&rolls)?;
+
+            // Collapse contiguous valid (not-violated) samples into (lo, hi) intervals.
+            let mut intervals: Vec<(f64, f64)> = Vec::new();
+            // (interval, is upper end, satisfied roll, violated roll) of each end
+            // that has a violated sample next to it.
+            let mut brackets: Vec<(usize, bool, f64, f64)> = Vec::new();
+            let mut i = 0;
+            while i < n_roll_samples {
+                if violated[i] {
+                    i += 1;
+                    continue;
+                }
+                let lo = i as f64 * step;
+                if i > 0 {
+                    brackets.push((intervals.len(), false, lo, rolls[i - 1]));
+                }
+                while i + 1 < n_roll_samples && !violated[i + 1] {
+                    i += 1;
+                }
+                let hi = i as f64 * step;
+                // The sample after the last one is the first, at 360.
+                if violated[(i + 1) % n_roll_samples] {
+                    brackets.push((
+                        intervals.len(),
+                        true,
+                        hi,
+                        rolls.get(i + 1).copied().unwrap_or(360.0),
+                    ));
+                }
+                intervals.push((lo, hi));
+                i += 1;
+            }
+
+            if let Some(tolerance) = tolerance_deg {
+                // The lower edge of a range starting at zero can lie in
+                // the last step. Refine it on the 360 side to keep bounds
+                // sorted and to test exactly the rolls we will return.
+                if !violated[0] && violated.iter().any(|&v| v) {
+                    if violated[n_roll_samples - 1] {
+                        brackets.push((intervals.len(), false, 360.0, rolls[n_roll_samples - 1]));
+                    } else if let Some(last) = intervals.last_mut() {
+                        last.1 = 360.0;
+                    }
+                }
+                // Every bracket starts one step wide and halves together.
+                let mut width = step;
+                while width > tolerance && !brackets.is_empty() {
+                    let middles: Vec<f64> = brackets
+                        .iter()
+                        .map(|&(_, _, satisfied, violated)| 0.5 * (satisfied + violated))
+                        .collect();
+                    for (bracket, (middle, violated)) in brackets
+                        .iter_mut()
+                        .zip(middles.iter().zip(violated_at(&middles)?))
+                    {
+                        if violated {
+                            bracket.3 = *middle;
+                        } else {
+                            bracket.2 = *middle;
+                        }
+                    }
+                    width *= 0.5;
+                }
+                for (interval, upper, satisfied, _) in brackets {
+                    if interval == intervals.len() {
+                        if satisfied < 360.0 {
+                            intervals.push((satisfied, 360.0));
+                        }
+                    } else if upper {
+                        intervals[interval].1 = satisfied;
+                    } else {
+                        intervals[interval].0 = satisfied;
+                    }
+                }
+            }
+
+            Ok(intervals)
+        })
     }
 
     /// Evaluate constraint for a moving body (varying RA/Dec over time)

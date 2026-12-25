@@ -1430,12 +1430,22 @@ class RustConstraintMixin(BaseModel):
         target_ra: float,
         target_dec: float,
         n_roll_samples: int = DEFAULT_N_ROLL_SAMPLES,
+        apparent: bool = False,
+        tolerance_deg: float | None = None,
     ) -> list[tuple[float, float]]:
         """Return contiguous roll-angle intervals (degrees) where the constraint is satisfied.
 
         Sweeps ``n_roll_samples`` uniformly-spaced spacecraft roll angles over [0°, 360°),
         identifies those where the constraint is ``False`` (not violated), and collapses
         adjacent valid samples into ``(min_deg, max_deg)`` intervals.
+
+        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
+        of a range are sampled rolls at which the constraint is satisfied, so a lone
+        satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
+        A range passing through 360° is returned as two: the first starts at 0° and
+        the last ends at the final sample, ``360 - 360 / n_roll_samples``. If every
+        roll is allowed the result is ``[(0.0, 360 - 360 / n_roll_samples)]``; if none
+        is, it is empty.
 
         Args:
             time: A single datetime within the ephemeris range (inclusive).
@@ -1444,17 +1454,39 @@ class RustConstraintMixin(BaseModel):
             target_dec: Target declination in degrees (ICRS/J2000)
             n_roll_samples: Number of uniformly-spaced roll angles to test over [0°, 360°).
                 Default 360 (1° resolution).
+            apparent: Measure angles as the observer sees them rather than
+                geometrically, exactly as ``in_constraint(..., apparent=True)``
+                does. The default, ``False``, keeps the geometric convention.
+            tolerance_deg: With ``None`` (the default) the ends are the sampled rolls
+                described above. With a positive value, each end next to a violated
+                sample is bisected between that sample and the satisfied one until it is
+                known to within this many degrees, and the satisfied side is returned,
+                so every end is still a satisfied roll. Refinement includes the step
+                across zero. A crossing range is split at 0° and 360°.
+                A full circle or an empty result is unchanged.
+                An island or gap narrower than the sampling step can still be missed.
 
         Returns:
             List of ``(min_deg, max_deg)`` tuples, one per contiguous valid interval.
             Empty list if no roll is valid.
+
+        Raises:
+            ValueError: If the call does not specify exactly one time in the
+                ephemeris span, ``n_roll_samples`` is not positive, or
+                ``tolerance_deg`` is not positive and finite.
         """
         if n_roll_samples <= 0:
             raise ValueError("n_roll_samples must be a positive integer")
         return cast(
             list[tuple[float, float]],
             self._get_cached_rust_constraint().roll_range(
-                time, ephemeris, target_ra, target_dec, n_roll_samples
+                time,
+                ephemeris,
+                target_ra,
+                target_dec,
+                n_roll_samples,
+                apparent,
+                tolerance_deg,
             ),
         )
 

@@ -574,6 +574,12 @@ impl ConstraintEvaluator for BrightStarEvaluator {
         super::roll_sweep::prepare_attributed_leaf(self, ephemeris, ras, decs, indices, true)
     }
 
+    // Only polygon fields rotate. A circle can use the paired track path
+    // even when the caller supplies a spacecraft roll for every sample.
+    fn ignores_explicit_roll(&self) -> bool {
+        matches!(self.fov, FovDefinition::Circle { .. })
+    }
+
     fn name_at_roll(&self, target_roll: Option<f64>) -> String {
         self.format_name_at_roll(target_roll)
     }
@@ -582,6 +588,49 @@ impl ConstraintEvaluator for BrightStarEvaluator {
     /// so a view that leaves target corrections to the kernels needs none here.
     fn applies_target_corrections(&self) -> bool {
         true
+    }
+
+    fn mask_diagonal(
+        &self,
+        ephemeris: &dyn crate::ephemeris::ephemeris_common::EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        indices: Option<&[usize]>,
+        rolls: Option<&[Option<f64>]>,
+    ) -> PyResult<Option<Vec<bool>>> {
+        let Some(rolls) = rolls else {
+            return Ok(Some(
+                self.evaluate_diagonal(ephemeris, ras, decs, indices)?
+                    .violated,
+            ));
+        };
+        let rows = super::diagonal::time_indices(ephemeris, ras, decs, indices)?;
+        if rows.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        // roll_range varies only the commanded attitude. Undo aberration and
+        // project the catalogue once per pointing, including refinement passes.
+        if !(1..rows.len()).all(|i| rows[i] == rows[0] && ras[i] == ras[0] && decs[i] == decs[0]) {
+            return Ok(None);
+        }
+        let (ra, dec) = catalogue_targets(ephemeris, &ras[..1], &decs[..1], Some(&rows[..1]))?;
+        let FovDefinition::Polygon { vertices, roll_rad } = &self.fov else {
+            return Ok(Some(vec![self.is_violated(ra[0], dec[0]); rows.len()]));
+        };
+        let ra = ra[0].to_radians();
+        let (sd, cd) = dec[0].to_radians().sin_cos();
+        let (sr, cr) = ra.sin_cos();
+        let nearby = self.nearby_tangent_offsets([cd * cr, cd * sr, sd], ra, sd, cd);
+        Ok(rolls
+            .iter()
+            .map(|roll| {
+                // A command overrides a configured angle. A free element
+                // still needs the caller's coordinated roll sweep.
+                let angle = roll.map(f64::to_radians).or(*roll_rad)?;
+                let (sr, cr) = angle.sin_cos();
+                Some(self.enough_stars_in_polygon(&nearby, sr, cr, vertices))
+            })
+            .collect())
     }
 
     fn prepare_roll_sweep<'a>(
