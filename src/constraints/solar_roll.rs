@@ -334,6 +334,30 @@ impl SolarRollEvaluator {
 }
 
 impl ConstraintEvaluator for SolarRollEvaluator {
+    fn fused_values_grid(
+        &self,
+        ephemeris: &dyn EphemerisBase,
+        ras: &[f64],
+        decs: &[f64],
+        indices: Option<&[usize]>,
+        target_roll: Option<f64>,
+    ) -> PyResult<Option<super::core::MaskAndValues>> {
+        if self.roll_deg.is_some() || target_roll.is_some() || self.tolerance_deg < 0.0 {
+            return Ok(None);
+        }
+        // A free solar limit on its own always clears at its optimum. The
+        // single cause is therefore clear too, independent of sweep spacing.
+        let mask = self.in_constraint_batch(ephemeris, ras, decs, indices)?;
+        let values = self.compute_named_values(ephemeris, ras, decs, indices)?;
+        Ok(Some((mask, values)))
+    }
+
+    fn narrow_solar_band(&self, n_roll_samples: usize) -> bool {
+        self.roll_deg.is_none()
+            && n_roll_samples > 0
+            && self.tolerance_deg < 180.0 / n_roll_samples as f64
+    }
+
     fn paired_sweep_leaf(&self) -> bool {
         self.is_roll_dependent()
     }

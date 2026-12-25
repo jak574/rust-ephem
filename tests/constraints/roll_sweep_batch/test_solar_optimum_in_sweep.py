@@ -281,6 +281,21 @@ def test_a_narrow_solar_band_alone_is_never_violated(
         assert not constraint.in_constraint_batch(
             ephem, list(grid[0]), list(grid[1]), n_roll_samples=count
         ).any()
+        result = constraint.evaluate_grid(
+            ephem, *grid, indices=INDICES, n_roll_samples=count
+        )
+        assert not result.constraint_array.any()
+        assert not result.component_violated["solar_roll"].any()
+        # Grid values are signed, while the helper returns [0, 360).
+        delta = result.constraint_values["solar_optimal_roll_deg"].ravel() - optimum
+        np.testing.assert_allclose((delta + 180.0) % 360.0 - 180.0, 0.0, atol=1e-10)
+    # Explicit attitudes and a pinned solar limit still use the given angle.
+    fixed = constraint.evaluate_grid(
+        ephem, *grid, indices=INDICES, target_rolls=[0.0] * N_TARGETS
+    )
+    pinned = narrow(roll_deg=0.0).evaluate_grid(ephem, *grid, indices=INDICES)
+    assert fixed.constraint_array.any()
+    np.testing.assert_array_equal(fixed.constraint_array, pinned.constraint_array)
     # The whole sky is open at the right roll.
     assert constraint.instantaneous_field_of_regard(
         ephem, index=10, n_points=2000

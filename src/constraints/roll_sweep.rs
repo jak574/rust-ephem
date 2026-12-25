@@ -474,21 +474,22 @@ pub fn optimum_rolls<T: ConstraintEvaluator + ?Sized>(
     evaluator.solar_optimal_sweep_rolls(ephemeris, &cell_ras, &cell_decs, &rows)
 }
 
-/// Sweep the active cells of `result` over the uniform rolls, then try each
-/// cell still violated at its own `optimum_rolls` (one list per solar roll
-/// limit, in the order of the cells given): a solar roll band can lie
-/// between two uniform rolls.
+/// Try both uniform and solar-optimal rolls on active cells. Boolean masks
+/// need only one clear attitude. With fast paired kernels, trying the solar
+/// optima first can clear a whole block before the uniform sweep begins.
+/// The separate attributed sweep keeps the uniform witness order.
 pub fn sweep_chunks<'a>(
     result: &mut Array2<bool>,
     active_value: bool,
     n_roll_samples: usize,
+    optima_first: bool,
     mut prepare: impl FnMut(&[RollCell]) -> PyResult<PreparedRollEvaluator<'a>>,
     optimum_rolls: impl Fn(&[RollCell]) -> PyResult<Vec<Vec<f64>>>,
 ) -> PyResult<()> {
     let n_times = result.ncols();
     for start in (0..result.len()).step_by(MAX_PREPARED_CELLS) {
         let end = (start + MAX_PREPARED_CELLS).min(result.len());
-        let cells: Vec<_> = (start..end)
+        let mut cells: Vec<_> = (start..end)
             .filter_map(|index| {
                 let cell = (index / n_times, index % n_times);
                 (result[cell] == active_value).then_some(cell)
@@ -501,7 +502,9 @@ pub fn sweep_chunks<'a>(
         for &cell in &cells {
             result[cell] = true;
         }
-        let cells = sweep(&prepared, cells, result, n_roll_samples)?;
+        if !optima_first {
+            cells = sweep(&prepared, cells, result, n_roll_samples)?;
+        }
         if cells.is_empty() {
             continue;
         }
@@ -519,6 +522,10 @@ pub fn sweep_chunks<'a>(
             for (cell, violated) in active.into_iter().zip(mask) {
                 result[cell] = violated;
             }
+        }
+        if optima_first {
+            cells.retain(|&cell| result[cell]);
+            sweep(&prepared, cells, result, n_roll_samples)?;
         }
     }
     Ok(())
@@ -809,6 +816,7 @@ mod tests {
             &mut result,
             true,
             12,
+            false,
             |cells| prepare(&leaf, &eph, &ras, &decs, None, cells),
             |_| Ok(Vec::new()),
         )
@@ -888,6 +896,45 @@ mod tests {
     }
 
     #[test]
+    fn paired_trials_prune_only_the_cells_they_clear() {
+        // Two solar candidates clear the first two columns. The third
+        // needs a uniform roll and the fourth is independently blocked.
+        let mut result = Array2::from_elem((1, 4), false);
+        result[[0, 3]] = true;
+        let trials = RefCell::new(Vec::new());
+        let check = |cells: &[RollCell], rolls: Rolls<'_>| {
+            trials.borrow_mut().push(cells.to_vec());
+            Ok(match rolls {
+                Rolls::Paired(angles) => cells
+                    .iter()
+                    .zip(angles)
+                    .map(|(&(_, j), &angle)| angle != j as f64 + 0.5)
+                    .collect(),
+                Rolls::Uniform(angle) => vec![angle != 90.0; cells.len()],
+            })
+        };
+        sweep_chunks(
+            &mut result,
+            false,
+            4,
+            true,
+            |_| Ok(PreparedRollEvaluator::batched(check)),
+            |_| Ok(vec![vec![0.5, 0.5, 0.5], vec![1.5, 1.5, 1.5]]),
+        )
+        .unwrap();
+        assert_eq!(result.row(0).to_vec(), [false, false, false, true]);
+        assert_eq!(
+            *trials.borrow(),
+            vec![
+                vec![(0, 0), (0, 1), (0, 2)],
+                vec![(0, 1), (0, 2)],
+                vec![(0, 2)],
+                vec![(0, 2)],
+            ]
+        );
+    }
+
+    #[test]
     fn cells_no_uniform_roll_clears_are_tried_at_their_own_rolls() {
         // Row i is clear only within 0.1 degrees of roll i + 0.5.
         let band = |cells: &[RollCell], roll: f64| {
@@ -906,6 +953,7 @@ mod tests {
             &mut result,
             true,
             360,
+            false,
             |_| Ok(PreparedRollEvaluator::new(band)),
             |cells| {
                 tried.borrow_mut().push(cells.to_vec());
@@ -925,6 +973,7 @@ mod tests {
             &mut result,
             true,
             360,
+            false,
             |_| Ok(PreparedRollEvaluator::new(band)),
             |_| Ok(Vec::new()),
         )
@@ -940,6 +989,7 @@ mod tests {
             &mut result,
             false,
             12,
+            false,
             |cells| {
                 sizes.borrow_mut().push(cells.len());
                 Ok(PreparedRollEvaluator::new(|cells, _| {

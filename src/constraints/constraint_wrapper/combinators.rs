@@ -635,7 +635,24 @@ fn sweep_combination(
         }
         Ok(rolls)
     };
-    roll_sweep::sweep_chunks(&mut result, is_and, n_roll_samples, prepare, optimum_rolls)?;
+    // In an OR tree every child must clear at a shared roll. For a
+    // narrow solar band the whole uniform sweep can miss. Try optima
+    // first only if every dependent child can test them cheaply in bulk.
+    let optima_first = !is_and
+        && dependent
+            .iter()
+            .any(|child| child.narrow_solar_band(n_roll_samples))
+        && dependent
+            .iter()
+            .all(|child| child.paired_sweep_leaf() && !child.is_expensive());
+    roll_sweep::sweep_chunks(
+        &mut result,
+        is_and,
+        n_roll_samples,
+        optima_first,
+        prepare,
+        optimum_rolls,
+    )?;
     Ok(result)
 }
 
