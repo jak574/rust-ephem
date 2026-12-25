@@ -184,6 +184,9 @@ pub struct VisibilityWindow {
     /// End time of the visibility window
     #[pyo3(get)]
     pub end_time: Py<PyAny>, // Python datetime object
+    /// Duration at the same microsecond precision as the Python endpoints.
+    #[pyo3(get)]
+    pub duration_seconds: f64,
     /// Namespaced tag(s) of the leaf constraint(s) whose own pass/fail state changed
     /// between the sample immediately before this window started and this window's
     /// first sample (same tags as `ConstraintResult.constraint_values` keys' prefixes,
@@ -211,23 +214,36 @@ pub struct VisibilityWindow {
     pub end_cause: Option<Vec<String>>,
 }
 
+impl VisibilityWindow {
+    fn new(
+        py: Python,
+        start: &DateTime<Utc>,
+        end: &DateTime<Utc>,
+        start_cause: Option<Vec<String>>,
+        end_cause: Option<Vec<String>>,
+    ) -> PyResult<Self> {
+        // Avoid converting each Python datetime back to UTC to read duration.
+        // Truncate the endpoints separately, as utc_to_python_datetime does.
+        let micros = end.timestamp_micros() - start.timestamp_micros();
+        Ok(Self {
+            start_time: utc_to_python_datetime(py, start)?,
+            end_time: utc_to_python_datetime(py, end)?,
+            duration_seconds: micros as f64 / 1_000_000.0,
+            start_cause,
+            end_cause,
+        })
+    }
+}
+
 #[pymethods]
 impl VisibilityWindow {
     fn __repr__(&self, py: Python) -> PyResult<String> {
         let start_str = self.start_time.bind(py).str()?.to_string();
         let end_str = self.end_time.bind(py).str()?.to_string();
-        let duration = self.duration_seconds(py)?;
         Ok(format!(
             "VisibilityWindow(start_time={}, end_time={}, duration_seconds={}, start_cause={:?}, end_cause={:?})",
-            start_str, end_str, duration, self.start_cause, self.end_cause
+            start_str, end_str, self.duration_seconds, self.start_cause, self.end_cause
         ))
-    }
-    #[getter]
-    fn duration_seconds(&self, py: Python) -> PyResult<f64> {
-        let start_dt = python_datetime_to_utc(self.start_time.bind(py))?;
-        let end_dt = python_datetime_to_utc(self.end_time.bind(py))?;
-        let duration = end_dt.signed_duration_since(start_dt);
-        Ok(duration.as_seconds_f64())
     }
 }
 
@@ -257,12 +273,7 @@ pub fn visibility_windows_from_flags(
     visible_runs(&violated)
         .into_iter()
         .map(|(first, last)| {
-            let window = VisibilityWindow {
-                start_time: utc_to_python_datetime(py, &times[first])?,
-                end_time: utc_to_python_datetime(py, &times[last])?,
-                start_cause: None,
-                end_cause: None,
-            };
+            let window = VisibilityWindow::new(py, &times[first], &times[last], None, None)?;
             Ok((first, last, window))
         })
         .collect()
@@ -583,12 +594,13 @@ impl ConstraintResult {
         visible_runs(self._get_constraint_vec())
             .into_iter()
             .map(|(first, last)| {
-                Ok(VisibilityWindow {
-                    start_time: utc_to_python_datetime(py, &self.times[first])?,
-                    end_time: utc_to_python_datetime(py, &self.times[last])?,
-                    start_cause: start_cause_at(&self.component_violated, first),
-                    end_cause: end_cause_at(&self.component_violated, last, self.times.len()),
-                })
+                VisibilityWindow::new(
+                    py,
+                    &self.times[first],
+                    &self.times[last],
+                    start_cause_at(&self.component_violated, first),
+                    end_cause_at(&self.component_violated, last, self.times.len()),
+                )
             })
             .collect()
     }
@@ -782,12 +794,13 @@ impl MovingBodyResult {
         visible_runs(&self.constraint_vec)
             .into_iter()
             .map(|(first, last)| {
-                Ok(VisibilityWindow {
-                    start_time: utc_to_python_datetime(py, &self.times[first])?,
-                    end_time: utc_to_python_datetime(py, &self.times[last])?,
-                    start_cause: start_cause_at(&self.component_violated, first),
-                    end_cause: end_cause_at(&self.component_violated, last, self.times.len()),
-                })
+                VisibilityWindow::new(
+                    py,
+                    &self.times[first],
+                    &self.times[last],
+                    start_cause_at(&self.component_violated, first),
+                    end_cause_at(&self.component_violated, last, self.times.len()),
+                )
             })
             .collect()
     }

@@ -90,6 +90,23 @@ def test_visibility_is_serialized(results: list[ConstraintResult]) -> None:
     assert restored.model_dump() == result.model_dump()
 
 
+def test_native_windows_are_lazy_and_mutation_does_not_change_serialization(
+    results: list[ConstraintResult],
+) -> None:
+    for result in results:
+        result.model_dump_json(exclude={"visibility"})
+        assert "_native_visibility" not in vars(result)
+    result = next(r for r in results if len(r.visibility) > 1)
+    original = result.model_dump_json()
+    windows = result.visibility
+    windows[0].duration_seconds = -1
+    assert windows[0].end_cause
+    windows[0].end_cause.clear()
+    windows.clear()
+    assert result.model_dump_json() == original
+    assert result.model_copy().model_dump_json() == original
+
+
 def test_missing_visibility_is_distinct_from_no_windows() -> None:
     result = ConstraintResult(violations=[], all_satisfied=True, constraint_name="sun")
     assert json.loads(result.model_dump_json())["visibility"] is None

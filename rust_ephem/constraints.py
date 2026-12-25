@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from enum import Enum
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, SupportsFloat, cast
 
@@ -45,6 +46,8 @@ from .ephemeris import Ephemeris
 
 if TYPE_CHECKING:
     from astropy.time import Time  # type: ignore[import-untyped]
+
+    from ._rust_ephem import VisibilityWindow as _RustVisibilityWindow
 
 #: Default number of roll-angle samples used when sweeping spacecraft roll in
 #: :meth:`~RustConstraintMixin.instantaneous_field_of_regard` when ``target_roll``
@@ -202,6 +205,13 @@ class ConstraintResult(BaseModel):
             return self._rust_result_ref.cause_value_keys
         return {}
 
+    @cached_property
+    def _native_visibility(self) -> list[_RustVisibilityWindow]:
+        # The native windows are read-only and their cause getters return
+        # fresh lists. Retain these, not callers' mutable Python models.
+        assert self._rust_result_ref is not None
+        return self._rust_result_ref.visibility
+
     # Computed on access, and by model_dump()/model_dump_json().
     @computed_field(  # type: ignore[prop-decorator]
         description="Visibility windows when the constraint is satisfied"
@@ -219,7 +229,7 @@ class ConstraintResult(BaseModel):
                 start_cause=window.start_cause,
                 end_cause=window.end_cause,
             )
-            for window in self._rust_result_ref.visibility
+            for window in self._native_visibility
         ]
 
     @field_serializer("visibility")
