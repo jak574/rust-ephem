@@ -79,7 +79,7 @@ def test_solar_roll_band_ends_match_analytic_ends(
     assert not _satisfied(constraint, tle_ephem, time, ra, dec, hi + TOLERANCE)
 
 
-def test_range_through_360_keeps_its_sampled_ends_at_the_seam(
+def test_refined_range_through_360_reaches_the_seam(
     tle_ephem: rust_ephem.TLEEphemeris, time: datetime
 ) -> None:
     half_width = 60.0
@@ -89,7 +89,7 @@ def test_range_through_360_keeps_its_sampled_ends_at_the_seam(
         time, tle_ephem, ra, dec, tolerance_deg=TOLERANCE
     )
     assert first[0] == 0.0
-    assert last[1] == 359.0
+    assert last[1] == 360.0
 
     hi, lo = first[1], last[0]
     assert (hi + 360.0) - lo == pytest.approx(2.0 * half_width, abs=2.0 * TOLERANCE)
@@ -137,17 +137,21 @@ def test_upper_end_is_refined_past_the_last_sample(
     assert not _satisfied(constraint, tle_ephem, time, ra, dec, hi + TOLERANCE)
 
 
-def test_lower_end_at_zero_is_not_refined(
+def test_lower_end_at_zero_is_refined_across_the_seam(
     tle_ephem: rust_ephem.TLEEphemeris, time: datetime
 ) -> None:
     constraint = SolarRollConstraint(tolerance_deg=20.0)
     ra, dec = 30.0, 10.0
-    # The sample below 0 is violated, yet the range still starts at 0.
+    # The edge is between the last violated sample and 360 degrees.
     assert not _satisfied(constraint, tle_ephem, time, ra, dec, -5.0)
-    ((lo, hi),) = constraint.roll_range(
+    (lo, hi), (wrapped, end) = constraint.roll_range(
         time, tle_ephem, ra, dec, n_roll_samples=72, tolerance_deg=TOLERANCE
     )
-    assert lo == 0.0
+    assert lo == 0.0 and end == 360.0
+    assert 355.0 < wrapped < end
+    assert _satisfied(constraint, tle_ephem, time, ra, dec, wrapped)
+    assert not _satisfied(constraint, tle_ephem, time, ra, dec, wrapped - TOLERANCE)
+    assert hi + end - wrapped == pytest.approx(40.0, abs=2 * TOLERANCE)
     assert not _satisfied(constraint, tle_ephem, time, ra, dec, hi + TOLERANCE)
 
 
@@ -195,3 +199,13 @@ def test_invalid_tolerance_is_rejected(
     constraint = SolarRollConstraint(tolerance_deg=20.0)
     with pytest.raises(ValueError, match="tolerance_deg"):
         constraint.roll_range(time, tle_ephem, 30.0, 10.0, tolerance_deg=tolerance)
+
+
+@pytest.mark.parametrize("apparent", [False, True])
+def test_roll_range_requires_one_time(
+    tle_ephem: rust_ephem.TLEEphemeris, time: datetime, apparent: bool
+) -> None:
+    constraint = SunConstraint(min_angle=20.0)
+    for times in ([], [time, time]):
+        with pytest.raises(ValueError, match="exactly one time"):
+            constraint.roll_range(times, tle_ephem, 30.0, 10.0, apparent=apparent)  # type: ignore[arg-type]

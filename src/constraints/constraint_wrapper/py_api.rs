@@ -2315,7 +2315,7 @@ impl PyConstraint {
     /// only affects how its fixed instrument mounting angle combines with the swept
     /// spacecraft roll; it does not change the convention of the roll values returned here.
     ///
-    /// Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+    /// Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
     /// of a range are sampled rolls at which the constraint is satisfied, so a lone
     /// satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
     /// A range passing through 360° is returned as two: the first starts at 0° and
@@ -2335,8 +2335,9 @@ impl PyConstraint {
     ///         described above. With a positive value, each end next to a violated
     ///         sample is bisected between that sample and the satisfied one until it is
     ///         known to within this many degrees, and the satisfied side is returned,
-    ///         so every end is still a satisfied roll. The lower end of a range starting
-    ///         at 0° is not refined, and a full circle or an empty result is unchanged.
+    ///         so every end is still a satisfied roll. Refinement includes the step
+    ///         across zero. A crossing range is split at 0° and 360°.
+    ///         A full circle or an empty result is unchanged.
     ///         An island or gap narrower than the sampling step can still be missed.
     ///
     /// Returns:
@@ -2374,14 +2375,55 @@ impl PyConstraint {
         let rolls: Vec<f64> = (0..n_roll_samples).map(|i| i as f64 * step).collect();
 
         self.with_evaluation_ephemeris(bound, Some(time), None, |ephem_ref, indices| {
-            // One row per roll, evaluated as `in_constraint` evaluates a fixed
-            // `target_roll`, so every roll-dependent leaf sees the candidate roll.
-            let violated_at = |rolls: &[f64]| -> PyResult<Vec<bool>> {
+            let row = match indices.as_deref() {
+                Some([row]) => *row,
+                None if ephem_ref.get_times()?.len() == 1 => 0,
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "roll_range requires exactly one time",
+                    ))
+                }
+            };
+            // The direction and time are fixed. A tree that ignores explicit
+            // roll needs just one evaluation, even for a fine sweep.
+            if self.evaluator.ignores_explicit_roll() {
                 let mask = self.mask_rows(
                     ephem_ref,
                     indices.as_deref(),
-                    &vec![target_ra; rolls.len()],
-                    &vec![target_dec; rolls.len()],
+                    &[target_ra],
+                    &[target_dec],
+                    None,
+                    1,
+                    apparent,
+                )?;
+                return Ok(if mask[[0, 0]] {
+                    vec![]
+                } else {
+                    vec![(0.0, rolls[n_roll_samples - 1])]
+                });
+            }
+            let violated_at = |rolls: &[f64]| -> PyResult<Vec<bool>> {
+                let ras = vec![target_ra; rolls.len()];
+                let decs = vec![target_dec; rolls.len()];
+                // Evaluate distinct geometric rolls together when supported.
+                // The apparent path already pairs rolls after correcting targets.
+                if !apparent {
+                    let fixed: Vec<_> = rolls.iter().copied().map(Some).collect();
+                    if let Some(mask) = self.evaluator.mask_diagonal(
+                        ephem_ref,
+                        &ras,
+                        &decs,
+                        Some(&vec![row; rolls.len()]),
+                        Some(&fixed),
+                    )? {
+                        return Ok(mask);
+                    }
+                }
+                let mask = self.mask_rows(
+                    ephem_ref,
+                    indices.as_deref(),
+                    &ras,
+                    &decs,
                     Some(rolls),
                     1,
                     apparent,
@@ -2402,9 +2444,8 @@ impl PyConstraint {
                     continue;
                 }
                 let lo = i as f64 * step;
-                // The sweep starts at 0, so a range is never extended below it.
                 if i > 0 {
-                    brackets.push((intervals.len(), false, lo, lo - step));
+                    brackets.push((intervals.len(), false, lo, rolls[i - 1]));
                 }
                 while i + 1 < n_roll_samples && !violated[i + 1] {
                     i += 1;
@@ -2412,13 +2453,28 @@ impl PyConstraint {
                 let hi = i as f64 * step;
                 // The sample after the last one is the first, at 360.
                 if violated[(i + 1) % n_roll_samples] {
-                    brackets.push((intervals.len(), true, hi, hi + step));
+                    brackets.push((
+                        intervals.len(),
+                        true,
+                        hi,
+                        rolls.get(i + 1).copied().unwrap_or(360.0),
+                    ));
                 }
                 intervals.push((lo, hi));
                 i += 1;
             }
 
             if let Some(tolerance) = tolerance_deg {
+                // The lower edge of a range starting at zero can lie in
+                // the last step. Refine it on the 360 side to keep bounds
+                // sorted and to test exactly the rolls we will return.
+                if !violated[0] && violated.iter().any(|&v| v) {
+                    if violated[n_roll_samples - 1] {
+                        brackets.push((intervals.len(), false, 360.0, rolls[n_roll_samples - 1]));
+                    } else if let Some(last) = intervals.last_mut() {
+                        last.1 = 360.0;
+                    }
+                }
                 // Every bracket starts one step wide and halves together.
                 let mut width = step;
                 while width > tolerance && !brackets.is_empty() {
@@ -2439,7 +2495,11 @@ impl PyConstraint {
                     width *= 0.5;
                 }
                 for (interval, upper, satisfied, _) in brackets {
-                    if upper {
+                    if interval == intervals.len() {
+                        if satisfied < 360.0 {
+                            intervals.push((satisfied, 360.0));
+                        }
+                    } else if upper {
                         intervals[interval].1 = satisfied;
                     } else {
                         intervals[interval].0 = satisfied;

@@ -1439,7 +1439,7 @@ class RustConstraintMixin(BaseModel):
         identifies those where the constraint is ``False`` (not violated), and collapses
         adjacent valid samples into ``(min_deg, max_deg)`` intervals.
 
-        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
         of a range are sampled rolls at which the constraint is satisfied, so a lone
         satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
         A range passing through 360° is returned as two: the first starts at 0° and
@@ -1461,8 +1461,9 @@ class RustConstraintMixin(BaseModel):
                 described above. With a positive value, each end next to a violated
                 sample is bisected between that sample and the satisfied one until it is
                 known to within this many degrees, and the satisfied side is returned,
-                so every end is still a satisfied roll. The lower end of a range starting
-                at 0° is not refined, and a full circle or an empty result is unchanged.
+                so every end is still a satisfied roll. Refinement includes the step
+                across zero. A crossing range is split at 0° and 360°.
+                A full circle or an empty result is unchanged.
                 An island or gap narrower than the sampling step can still be missed.
 
         Returns:
@@ -1470,8 +1471,9 @@ class RustConstraintMixin(BaseModel):
             Empty list if no roll is valid.
 
         Raises:
-            ValueError: If ``n_roll_samples`` is not positive, or ``tolerance_deg``
-                is not positive and finite.
+            ValueError: If the call does not specify exactly one time in the
+                ephemeris span, ``n_roll_samples`` is not positive, or
+                ``tolerance_deg`` is not positive and finite.
         """
         if n_roll_samples <= 0:
             raise ValueError("n_roll_samples must be a positive integer")

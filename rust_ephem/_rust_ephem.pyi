@@ -1332,7 +1332,7 @@ class Constraint:
         with the swept spacecraft roll; it does not change the convention of the roll
         values returned here.
 
-        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. Both ends
+        Each roll is evaluated as ``in_constraint(..., target_roll=roll)``. By default, both ends
         of a range are sampled rolls at which the constraint is satisfied, so a lone
         satisfied sample gives ``min_deg == max_deg``. Ranges are in increasing order.
         A range passing through 360° is returned as two: the first starts at 0° and
@@ -1353,8 +1353,9 @@ class Constraint:
                 described above. With a positive value, each end next to a violated
                 sample is bisected between that sample and the satisfied one until it is
                 known to within this many degrees, and the satisfied side is returned,
-                so every end is still a satisfied roll. The lower end of a range starting
-                at 0° is not refined, and a full circle or an empty result is unchanged.
+                so every end is still a satisfied roll. Refinement includes the step
+                across zero. A crossing range is split at 0° and 360°.
+                A full circle or an empty result is unchanged.
                 An island or gap narrower than the sampling step can still be missed.
 
         Returns:
