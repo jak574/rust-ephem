@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* A custom TOML definition key such as `[definitions.anti_sun]` now supplies the reported cause name for a single-use leaf. Update code that matches the previous type-derived tag. Reused definitions retain type-derived tags unless explicitly named.
+
 ## [0.19.2](https://github.com/CosmicFrontierLabs/rust-ephem/compare/v0.19.1...v0.19.2) (2026-12-02)
 
 

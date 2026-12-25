@@ -139,6 +139,7 @@ class _ExpressionParser:
 def _resolve_ast(
     node: _AstNode,
     definitions: dict[str, Any],
+    uses: dict[str, list[dict[str, Any]]],
     resolving: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     kind = node[0]
@@ -153,23 +154,24 @@ def _resolve_ast(
                 f"Circular constraint_expression reference: {name!r}"
             )
         entry = dict(definitions[name])
+        uses.setdefault(name, []).append(entry)
         constraint_expression = entry.pop("constraint_expression", None)
         if constraint_expression is not None:
             inner_ast = _ExpressionParser(constraint_expression).parse()
             entry["constraint"] = _resolve_ast(
-                inner_ast, definitions, resolving | {name}
+                inner_ast, definitions, uses, resolving | {name}
             )
         return entry
     if kind == "not":
         return {
             "type": "not",
-            "constraint": _resolve_ast(node[1], definitions, resolving),
+            "constraint": _resolve_ast(node[1], definitions, uses, resolving),
         }
     if kind in ("and", "or", "xor"):
         return {
             "type": kind,
             "constraints": [
-                _resolve_ast(child, definitions, resolving) for child in node[1]
+                _resolve_ast(child, definitions, uses, resolving) for child in node[1]
             ],
         }
     if kind == "at_least":
@@ -178,7 +180,7 @@ def _resolve_ast(
             "type": "at_least",
             "min_violated": min_violated,
             "constraints": [
-                _resolve_ast(child, definitions, resolving) for child in children
+                _resolve_ast(child, definitions, uses, resolving) for child in children
             ],
         }
     raise _ExpressionSyntaxError(
@@ -189,6 +191,25 @@ def _resolve_ast(
 _COMBINATOR_TYPES = frozenset({"and", "or", "xor", "not", "at_least"})
 
 
+def _resolve_expression(text: str, definitions: dict[str, Any]) -> dict[str, Any]:
+    """Infer names only for tables used once in the expanded tree.
+
+    Repeating a boresight also repeats every reference in its expression.
+    Record each resolved copy so unused tables cannot affect the counts.
+    """
+    uses: dict[str, list[dict[str, Any]]] = {}
+    root = _resolve_ast(_ExpressionParser(text).parse(), definitions, uses)
+    for key, entries in uses.items():
+        if len(entries) != 1:
+            continue
+        entry = entries[0]
+        kind = str(entry.get("type"))
+        generated = re.fullmatch(rf"{re.escape(kind)}(_\d+)?", key)
+        if not generated and kind != "boresight_offset":
+            entry.setdefault("name", key)
+    return root
+
+
 def parse_constraint_toml(text: str) -> ConstraintConfig:
     """Parse a TOML string (as produced by :func:`constraint_to_toml_string`) back
     into the matching :data:`~rust_ephem.constraints.ConstraintConfig` model."""
@@ -196,8 +217,7 @@ def parse_constraint_toml(text: str) -> ConstraintConfig:
     definitions = parsed.get("definitions", {})
 
     if "expression" in parsed:
-        ast = _ExpressionParser(parsed["expression"]).parse()
-        root = _resolve_ast(ast, definitions)
+        root = _resolve_expression(parsed["expression"], definitions)
         # A status beside ``expression`` belongs to the outermost combinator.
         # When the expression is a single definition, that definition's own
         # status is kept.
@@ -211,8 +231,9 @@ def parse_constraint_toml(text: str) -> ConstraintConfig:
             for k, v in parsed.items()
             if k not in ("definitions", "constraint_expression")
         }
-        ast = _ExpressionParser(parsed["constraint_expression"]).parse()
-        root["constraint"] = _resolve_ast(ast, definitions)
+        root["constraint"] = _resolve_expression(
+            parsed["constraint_expression"], definitions
+        )
         return CombinedConstraintConfig.validate_python(root)
 
     return CombinedConstraintConfig.validate_python(parsed)

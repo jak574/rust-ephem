@@ -13,6 +13,8 @@ pub use route::RouteResult;
 
 mod json_parser;
 
+mod names;
+
 mod combinators;
 
 mod boresight;

@@ -1153,6 +1153,69 @@ instead of dropping the preference; use JSON for it. The same holds for an
 child alone, so ``to_toml()`` raises ``ValueError`` when its status differs from
 the child's, and otherwise the file reads back as the child with that status.
 
+.. _naming-constraints:
+
+Naming Constraints
+^^^^^^^^^^^^^^^^^^
+
+Results name the rule behind a violation by a tag derived from its type:
+``sun``, then ``sun_2`` for the next Sun limit in the tree, and so on. Every
+constraint model also takes an optional ``name``, and a named constraint is
+reported under its name instead:
+
+.. code-block:: python
+
+   from rust_ephem.constraints import EarthLimbConstraint, SunConstraint
+
+   constraint = (
+       SunConstraint(min_angle=45.0, name="sun_keepout")
+       & SunConstraint(min_angle=0.0, max_angle=135.0, name="anti_sun")
+       & EarthLimbConstraint(min_angle=15.0)
+   )
+   result = constraint.evaluate(ephem, target_ra=83.6, target_dec=22.0)
+
+   result.visibility[0].end_cause  # e.g. ["anti_sun"]
+   result.cause_value_keys
+   # {"sun_keepout": ["sun_keepout.sun_angle_deg"],
+   #  "anti_sun": ["anti_sun.sun_angle_deg"],
+   #  "earth_limb": ["earth_limb.earth_limb_angle_deg"]}
+
+The name replaces the tag wherever tags are reported: ``start_cause`` and
+``end_cause`` of a visibility window (``evaluate``, ``evaluate_batch``,
+``evaluate_moving_body``), and ``component_violated``, ``component_order``,
+``first_violated`` and ``cause_value_keys`` of ``evaluate_elementwise`` and
+``evaluate_grid``, with the spacecraft roll fixed or free. The values of a named
+constraint are keyed ``<name>.<value>`` in ``constraint_values`` at any depth of
+the tree, a constraint evaluated on its own included.
+
+**Rules.**
+
+* A name is made of letters, digits and underscores and does not start with a
+  digit.
+* Unnamed constraints keep the tags and value keys they have when nothing is
+  named. A named constraint still takes its place in the numbering: in
+  ``SunConstraint(..., name="keepout") & SunConstraint(...)`` the second
+  constraint is ``sun_2``.
+* Names in one tree must be distinct, and a name must not equal the tag of an
+  unnamed constraint in the same tree.
+* A negated constraint keeps the ``not.`` prefix before its name:
+  ``~SunConstraint(..., name="lit")`` is reported as ``not.lit``.
+* A name on a ``NotConstraint`` or a ``BoresightOffsetConstraint`` stands for
+  the one constraint it wraps and replaces its whole tag, a ``not.`` prefix
+  included: ``BoresightOffsetConstraint(constraint=..., name="telescope")`` is
+  reported as ``telescope``. The wrapper must wrap exactly one constraint, and
+  that constraint must not be named itself.
+* ``AndConstraint``, ``OrConstraint``, ``XorConstraint`` and
+  ``AtLeastConstraint`` are never reported as a cause and cannot be named.
+
+An invalid name is rejected when the model is built. The rules that concern the
+whole tree are checked when it is evaluated, or handed to
+``Constraint.from_json``, and raise ``ValueError``.
+
+**Serialization.** ``name`` is written to JSON only when it is set, so an unnamed
+constraint serializes as it did before names existed. For TOML see
+:ref:`TOML Serialization <toml-serialization>`.
+
 SunConstraint
 ^^^^^^^^^^^^^
 
@@ -3631,6 +3694,10 @@ available even for constraints with no natural continuous scalar
 (``SAAConstraint``, polygon-mode ``BodyConstraint``/``BrightStarConstraint``);
 such a leaf's entry in ``cause_value_keys`` just maps to an empty list.
 
+A constraint that was given a ``name`` is reported under it instead of its
+type-derived tag, and its values are keyed ``<name>.<value>``; see
+:ref:`Naming Constraints <naming-constraints>`.
+
 A field is ``None`` when there is no adjacent sample to compare against
 (``start_cause`` is ``None`` for a window starting at the very first evaluated
 time; ``end_cause`` is ``None`` for a window ending at the very last). If
@@ -3887,6 +3954,8 @@ All Pydantic constraint models can be serialized to/from JSON:
    rust_constraint = rust_ephem.Constraint.from_json(json_str)
 
 
+.. _toml-serialization:
+
 TOML Serialization
 -------------------
 
@@ -3979,6 +4048,37 @@ tighter than ``|`` and ``~`` binds tighter still, so it reads exactly as
 ``pitch_deg``, ...) flat at the same level as ``type``, and represents its
 wrapped constraint the same way, via a ``constraint_expression`` string plus
 ``[definitions.*]`` entries, rather than a nested ``[constraint]`` table.
+
+A :ref:`named constraint <naming-constraints>` is written as
+``[definitions.<name>]``, with its ``name`` key, and the expression refers to it
+by that name. A ``NotConstraint`` is an operator in the expression, so one that
+carries a name cannot be written: ``to_toml()`` raises ``ValueError``.
+
+When a file is read, a table names its constraint: a ``name`` key is kept, and
+without one the name of the table is used. So a hand-written file reports its
+own names:
+
+.. code-block:: toml
+
+   expression = "anti_sun & earth"
+
+   [definitions.anti_sun]
+   type = "sun"
+   min_angle = 0.0
+   max_angle = 135.0
+
+   [definitions.earth]
+   type = "earth_limb"
+   min_angle = 15.0
+
+Here the causes are ``anti_sun`` and ``earth``. A table without a ``name`` key
+leaves its constraint unnamed in three cases, in which the constraint is reported
+by the tag derived from its type, as in every file read before names existed:
+
+* the table has the name written for an unnamed constraint: its type, or its
+  type and a number (``sun``, ``sun_2``);
+* the table is a ``boresight_offset``;
+* the definition is used more than once in the file's expressions.
 
 Parse it back with :func:`rust_ephem.constraint_toml.parse_constraint_toml` /
 :func:`~rust_ephem.constraint_toml.load_constraint_toml`:

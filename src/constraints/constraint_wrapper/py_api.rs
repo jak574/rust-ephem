@@ -36,6 +36,7 @@ use super::field_of_regard::DEFAULT_N_POINTS;
 use super::field_of_regard::DEFAULT_N_ROLL_SAMPLES;
 use super::json_parser::parse_constraint_json;
 use super::json_to_py::json_to_pyobject;
+use super::names::CauseNames;
 use super::roll_range::run_roll_sweep;
 use crate::constraints::elementwise::{evaluate_elements, ElementwiseResult};
 use crate::constraints::grid::{GridEvaluation, GridResult};
@@ -50,9 +51,38 @@ use py_api_helpers::extract_f64s;
 pub struct PyConstraint {
     evaluator: Box<dyn ConstraintEvaluator>,
     config_json: String,
+    cause_names: CauseNames,
 }
 
 impl PyConstraint {
+    fn from_config(value: &serde_json::Value) -> PyResult<Self> {
+        Self::from_decoded(value, value.to_string())
+    }
+
+    /// Resolve names from decoded keys, retaining the original JSON when
+    /// available so a large star catalogue need not be serialized again.
+    fn from_decoded(value: &serde_json::Value, config_json: String) -> PyResult<Self> {
+        let evaluator = parse_constraint_json(value)?;
+        let cause_names = CauseNames::new(value, || evaluator.cause_tags())?;
+        Ok(Self {
+            evaluator,
+            config_json,
+            cause_names,
+        })
+    }
+
+    fn unnamed(evaluator: Box<dyn ConstraintEvaluator>, config_json: String) -> Self {
+        Self {
+            evaluator,
+            config_json,
+            cause_names: CauseNames::default(),
+        }
+    }
+
+    fn cause_tags(&self) -> Vec<String> {
+        self.cause_names.tags(self.evaluator.cause_tags())
+    }
+
     /// The configuration as it is serialized: without attached samples.
     fn serialized_config(&self) -> PyResult<serde_json::Value> {
         let mut value: serde_json::Value = serde_json::from_str(&self.config_json)
@@ -74,11 +104,7 @@ impl PyConstraint {
         let mut value: serde_json::Value = serde_json::from_str(&self.config_json)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid JSON: {e}")))?;
         super::json_parser::attach_samples(&mut value, type_name, &samples);
-        let evaluator = parse_constraint_json(&value)?;
-        Ok(PyConstraint {
-            evaluator,
-            config_json: value.to_string(),
-        })
+        Self::from_config(&value)
     }
 }
 
@@ -203,10 +229,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a Moon proximity constraint
@@ -259,10 +282,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an eclipse constraint
@@ -282,10 +302,7 @@ impl PyConstraint {
         })
         .to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an Earth limb avoidance constraint
@@ -342,10 +359,7 @@ impl PyConstraint {
         json_obj["horizon_dip"] = serde_json::json!(horizon_dip);
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a Daytime constraint
@@ -408,10 +422,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a local sidereal time (LST) interval constraint
@@ -452,10 +463,7 @@ impl PyConstraint {
         })
         .to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a Moon altitude constraint
@@ -486,10 +494,7 @@ impl PyConstraint {
             "max_altitude": max_altitude
         })
         .to_string();
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an Airmass constraint
@@ -542,10 +547,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a Moon phase constraint
@@ -663,10 +665,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a South Atlantic Anomaly constraint
@@ -697,10 +696,7 @@ impl PyConstraint {
         })
         .to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an Orbit RAM direction constraint
@@ -750,10 +746,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an Orbit pole direction constraint
@@ -813,10 +806,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create an Altitude/Azimuth constraint
@@ -879,10 +869,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a generic solar system body avoidance constraint
@@ -1007,10 +994,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a bright star avoidance constraint
@@ -1119,10 +1103,7 @@ impl PyConstraint {
         }
         let config_json = json_obj.to_string();
 
-        Ok(PyConstraint {
-            evaluator: config.to_evaluator(),
-            config_json,
-        })
+        Ok(Self::unnamed(config.to_evaluator(), config_json))
     }
 
     /// Create a constraint from JSON configuration
@@ -1155,12 +1136,7 @@ impl PyConstraint {
                  evaluating with with_site_conditions(samples_json) or with_sky_brightness(samples_json)",
             ));
         }
-        let evaluator = parse_constraint_json(&value)?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json: json_str.to_string(),
-        })
+        Self::from_decoded(&value, json_str.to_owned())
     }
 
     /// Build a constraint from JSON in which sampled constraints already
@@ -1170,11 +1146,7 @@ impl PyConstraint {
     fn _from_json_with_samples(json_str: &str) -> PyResult<Self> {
         let value: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("Invalid JSON: {e}")))?;
-        let evaluator = parse_constraint_json(&value)?;
-        Ok(PyConstraint {
-            evaluator,
-            config_json: json_str.to_string(),
-        })
+        Self::from_decoded(&value, json_str.to_owned())
     }
 
     /// Return a copy of this constraint evaluated against site-condition samples
@@ -1248,11 +1220,7 @@ impl PyConstraint {
             pyo3::exceptions::PyValueError::new_err("Constraint JSON must be an object")
         })?;
         object.insert("status".to_string(), serde_json::json!(status));
-        let evaluator = parse_constraint_json(&value)?;
-        Ok(PyConstraint {
-            evaluator,
-            config_json: value.to_string(),
-        })
+        Self::from_config(&value)
     }
 
     /// Combine constraints with logical AND
@@ -1279,15 +1247,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "and",
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Combine this constraint with others using logical AND (instance method)
@@ -1316,15 +1277,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "and",
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Combine constraints with logical OR
@@ -1351,15 +1305,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "or",
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Combine this constraint with others using logical OR (instance method)
@@ -1388,15 +1335,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "or",
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Combine constraints with logical XOR
@@ -1423,15 +1363,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "xor",
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Combine constraints with threshold logic (k-of-n)
@@ -1472,15 +1405,8 @@ impl PyConstraint {
             "type": "at_least",
             "min_violated": min_violated,
             "constraints": configs
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Negate a constraint with logical NOT
@@ -1498,15 +1424,8 @@ impl PyConstraint {
         let config_json = serde_json::json!({
             "type": "not",
             "constraint": config
-        })
-        .to_string();
-
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        });
+        Self::from_config(&config_json)
     }
 
     /// Apply a fixed boresight offset to a constraint using Euler angles
@@ -1576,13 +1495,7 @@ impl PyConstraint {
 
         config_obj["roll_deg"] = serde_json::json!(roll_deg);
 
-        let config_json = config_obj.to_string();
-        let evaluator = parse_constraint_json(&serde_json::from_str(&config_json).unwrap())?;
-
-        Ok(PyConstraint {
-            evaluator,
-            config_json,
-        })
+        Self::from_config(&config_obj)
     }
 
     /// Evaluate constraint against any supported ephemeris type
@@ -1630,13 +1543,14 @@ impl PyConstraint {
         let bound = ephemeris.bind(py);
         self.with_evaluation_ephemeris(bound, times, indices, |ephem_ref, time_indices| {
             if apparent {
-                let grid = self.grid_apparent(
+                let grid = self.grid(
                     ephem_ref,
                     &[target_ra],
                     &[target_dec],
                     time_indices.as_deref(),
                     n_roll_samples,
                     target_roll,
+                    true,
                 )?;
                 return Ok(grid.target(0));
             }
@@ -1855,7 +1769,7 @@ impl PyConstraint {
             grid,
             target_ras,
             target_decs,
-            self.evaluator.cause_tags(),
+            self.cause_tags(),
         ))
     }
 
@@ -2582,7 +2496,7 @@ impl PyConstraint {
         };
         let timestamps =
             track_times.unwrap_or_else(|| indices.iter().map(|&i| all_times[i]).collect());
-        let evaluation = self.with_ephemeris(bound, |ephem| {
+        let mut evaluation = self.with_ephemeris(bound, |ephem| {
             if !apparent {
                 return evaluate(ephem, &ras, &decs, &indices);
             }
@@ -2606,6 +2520,11 @@ impl PyConstraint {
                 .unzip();
             evaluate(&view, &proper_ras, &proper_decs, &local)
         })?;
+        self.cause_names.apply(
+            &mut evaluation.named,
+            &mut evaluation.values,
+            &mut evaluation.cause_value_keys,
+        )?;
         let violations = track_violations(
             &timestamps,
             |i| {
@@ -2722,7 +2641,7 @@ impl PyConstraint {
     ) -> PyResult<ElementwiseResult> {
         let target_ras = extract_f64s(target_ras, "target_ras")?;
         let target_decs = extract_f64s(target_decs, "target_decs")?;
-        let (element_times, evaluation) = self.elementwise(
+        let (element_times, mut evaluation) = self.elementwise(
             py,
             &ephemeris,
             &target_ras,
@@ -2734,13 +2653,18 @@ impl PyConstraint {
             true,
             apparent,
         )?;
+        self.cause_names.apply(
+            &mut evaluation.named,
+            &mut evaluation.values,
+            &mut evaluation.cause_value_keys,
+        )?;
         Ok(ElementwiseResult::new(
             self.evaluator.name(),
             element_times,
             target_ras,
             target_decs,
             evaluation,
-            self.evaluator.cause_tags(),
+            self.cause_tags(),
         ))
     }
 
