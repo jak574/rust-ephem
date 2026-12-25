@@ -249,3 +249,18 @@ def test_every_ephemeris_type_has_it() -> None:
         re.GroundEphemeris,
     ):
         assert callable(kind.solar_optimal_roll)
+
+
+def test_panel_normal_sequences(ephem: re.FileEphemeris) -> None:
+    normal = [0.0, 0.0, 1.0]
+    expected = ephem.solar_optimal_roll(10.0, 20.0, BEGIN, panel_normal=tuple(normal))
+    for panel in (normal, np.array(normal)):
+        np.testing.assert_array_equal(
+            ephem.solar_optimal_roll(10.0, 20.0, BEGIN, panel_normal=panel), expected
+        )
+
+
+@pytest.mark.parametrize("y", [1e-15, 1e-12])
+def test_nearly_axial_panel(ephem: re.FileEphemeris, y: float) -> None:
+    with pytest.raises(ValueError, match="panel_normal"):
+        ephem.solar_optimal_roll(10.0, 20.0, BEGIN, panel_normal=[1.0, y, 0.0])

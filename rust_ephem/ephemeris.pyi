@@ -1,10 +1,11 @@
 import abc
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, TypeAlias
 
 import numpy as np
 import numpy.typing as npt
+from astropy.time import Time  # type: ignore[import-untyped]
 
 from ._rust_ephem import (
     GroundEphemeris as GroundEphemeris,
@@ -245,6 +246,16 @@ class Ephemeris(abc.ABC):
 
     @abc.abstractmethod
     def index(self, time: datetime) -> int: ...
+    @abc.abstractmethod
+    def solar_optimal_roll(
+        self,
+        ras: float | Sequence[float] | npt.NDArray[np.float64],
+        decs: float | Sequence[float] | npt.NDArray[np.float64],
+        times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
+        *,
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = ...,
+        apparent: bool = False,
+    ) -> npt.NDArray[np.float64]: ...
     @abc.abstractmethod
     def moon_illumination(
         self, time_indices: list[int] | None = None

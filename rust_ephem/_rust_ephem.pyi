@@ -1841,7 +1841,7 @@ class TLEEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
@@ -1869,8 +1869,8 @@ class TLEEphemeris(Ephemeris):
                 a value or a one-dimensional sequence.
             times: A datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC), or an astropy ``Time``.
-            panel_normal: Body-frame normal of the solar panel, as
-                ``SolarRollConstraint.panel_normal``.
+            panel_normal: Three body-frame components of the solar panel normal
+                as a sequence or NumPy array.
             apparent: Place the Sun and the targets where they are seen, as
                 constraint evaluation does with ``apparent=True``.
 
@@ -1881,8 +1881,8 @@ class TLEEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, or ``panel_normal`` is not finite or has no Y or Z
-                component.
+                90, or ``panel_normal`` is not finite or its YZ projection has
+                length at most 1e-12.
         """
 
     @property
@@ -2668,7 +2668,7 @@ class SPICEEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
@@ -2696,8 +2696,8 @@ class SPICEEphemeris(Ephemeris):
                 a value or a one-dimensional sequence.
             times: A datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC), or an astropy ``Time``.
-            panel_normal: Body-frame normal of the solar panel, as
-                ``SolarRollConstraint.panel_normal``.
+            panel_normal: Three body-frame components of the solar panel normal
+                as a sequence or NumPy array.
             apparent: Place the Sun and the targets where they are seen, as
                 constraint evaluation does with ``apparent=True``.
 
@@ -2708,8 +2708,8 @@ class SPICEEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, or ``panel_normal`` is not finite or has no Y or Z
-                component.
+                90, or ``panel_normal`` is not finite or its YZ projection has
+                length at most 1e-12.
         """
 
     @property
@@ -3402,7 +3402,7 @@ class OEMEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
@@ -3430,8 +3430,8 @@ class OEMEphemeris(Ephemeris):
                 a value or a one-dimensional sequence.
             times: A datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC), or an astropy ``Time``.
-            panel_normal: Body-frame normal of the solar panel, as
-                ``SolarRollConstraint.panel_normal``.
+            panel_normal: Three body-frame components of the solar panel normal
+                as a sequence or NumPy array.
             apparent: Place the Sun and the targets where they are seen, as
                 constraint evaluation does with ``apparent=True``.
 
@@ -3442,8 +3442,8 @@ class OEMEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, or ``panel_normal`` is not finite or has no Y or Z
-                component.
+                90, or ``panel_normal`` is not finite or its YZ projection has
+                length at most 1e-12.
         """
 
     @property
@@ -4201,7 +4201,7 @@ class FileEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
@@ -4229,8 +4229,8 @@ class FileEphemeris(Ephemeris):
                 a value or a one-dimensional sequence.
             times: A datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC), or an astropy ``Time``.
-            panel_normal: Body-frame normal of the solar panel, as
-                ``SolarRollConstraint.panel_normal``.
+            panel_normal: Three body-frame components of the solar panel normal
+                as a sequence or NumPy array.
             apparent: Place the Sun and the targets where they are seen, as
                 constraint evaluation does with ``apparent=True``.
 
@@ -4241,8 +4241,8 @@ class FileEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, or ``panel_normal`` is not finite or has no Y or Z
-                component.
+                90, or ``panel_normal`` is not finite or its YZ projection has
+                length at most 1e-12.
         """
 
     @property
@@ -4752,7 +4752,7 @@ class ParquetEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]: ...
     @property
@@ -5137,7 +5137,7 @@ class GroundEphemeris(Ephemeris):
         decs: float | Sequence[float] | npt.NDArray[np.float64],
         times: datetime | Iterable[datetime] | npt.NDArray[np.datetime64] | Time,
         *,
-        panel_normal: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        panel_normal: Sequence[float] | npt.NDArray[np.number[Any]] = (0.0, 1.0, 0.0),
         apparent: bool = False,
     ) -> npt.NDArray[np.float64]:
         """Solar-optimal spacecraft roll of catalogue targets at arbitrary time(s).
@@ -5165,8 +5165,8 @@ class GroundEphemeris(Ephemeris):
                 a value or a one-dimensional sequence.
             times: A datetime, an iterable of datetimes or a one-dimensional
                 ``datetime64`` array (read as UTC), or an astropy ``Time``.
-            panel_normal: Body-frame normal of the solar panel, as
-                ``SolarRollConstraint.panel_normal``.
+            panel_normal: Three body-frame components of the solar panel normal
+                as a sequence or NumPy array.
             apparent: Place the Sun and the targets where they are seen, as
                 constraint evaluation does with ``apparent=True``.
 
@@ -5177,8 +5177,8 @@ class GroundEphemeris(Ephemeris):
             ValueError: If a time is outside the ephemeris span, the lengths do
                 not match, an argument has more than one dimension, a
                 coordinate is not finite or a declination is outside -90 to
-                90, or ``panel_normal`` is not finite or has no Y or Z
-                component.
+                90, or ``panel_normal`` is not finite or its YZ projection has
+                length at most 1e-12.
         """
 
     @property
