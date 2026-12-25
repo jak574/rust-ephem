@@ -865,6 +865,10 @@ impl ConstraintEvaluator for BoresightOffsetEvaluator {
     /// - an inner rule whose mask and values both ignore the target (eclipse,
     ///   daytime, SAA) gives the same result for any direction. The mask alone
     ///   is not enough: a Moon phase rule reports a distance to the target.
+    fn needs_catalogue_targets(&self) -> bool {
+        self.constraint.needs_catalogue_targets()
+    }
+
     fn applies_target_corrections(&self) -> bool {
         if self.pitch_deg.abs() <= NEAR_ZERO && self.yaw_deg.abs() <= NEAR_ZERO {
             return self.constraint.applies_target_corrections();

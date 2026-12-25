@@ -862,6 +862,12 @@ pub trait ConstraintEvaluator: Send + Sync {
         self.is_target_dependent()
     }
 
+    /// Does a leaf need to undo aberration on a proper direction to
+    /// compare with a catalogue? That inverse varies with the sample.
+    fn needs_catalogue_targets(&self) -> bool {
+        false
+    }
+
     /// Whether the batch kernels of this tree correct catalogue targets on an
     /// apparent view that carries `EphemerisBase::target_corrections`, so the
     /// whole target x time grid can be evaluated in one call. Leaves that

@@ -446,17 +446,29 @@ impl PyConstraint {
             };
             let (view, aberrations) = SampledEphemeris::apparent(ephemeris, &rows)?;
             if target_apparent {
-                // Proper directions are already in the frame of the view.
-                return self.mask_rows(
-                    &view,
-                    None,
-                    target_ras,
-                    target_decs,
-                    rolls,
-                    n_roll_samples,
-                    false,
-                    false,
-                );
+                // Skip forward correction, but preserve each sample's inverse
+                // for catalogue-based fields of view.
+                let rolls = rolls.filter(|_| !self.evaluator.ignores_explicit_roll());
+                let groups = rolls.map(Self::build_roll_groups).transpose()?;
+                let mask = |source: &dyn EphemerisBase| {
+                    self.mask_at_directions(
+                        source,
+                        None,
+                        target_ras,
+                        target_decs,
+                        rolls.zip(groups.as_ref()),
+                        n_roll_samples,
+                    )
+                };
+                if rows.len() <= 1 || !self.evaluator.needs_catalogue_targets() {
+                    return mask(&view);
+                }
+                let mut result = ndarray::Array2::from_elem((target_ras.len(), rows.len()), false);
+                for column in 0..rows.len() {
+                    let sample = crate::constraints::diagonal::SampleEphemeris::new(&view, column);
+                    result.column_mut(column).assign(&mask(&sample)?.column(0));
+                }
+                return Ok(result);
             }
             return self.apparent_batch(
                 view,
@@ -818,29 +830,33 @@ impl PyConstraint {
             Some(indices) => indices.to_vec(),
             None => (0..ephemeris.get_times()?.len()).collect(),
         };
-        let (view, aberrations) = SampledEphemeris::apparent(ephemeris, &rows)?;
         let (n_targets, n_times) = (target_ras.len(), rows.len());
+        if n_targets == 0 || n_times == 0 {
+            // Only the schema is needed. The original ephemeris still has
+            // a row for the cause-key probe even if no times were requested.
+            return Self::grid_geometric(
+                evaluator,
+                ephemeris,
+                target_ras,
+                target_decs,
+                time_indices,
+                n_roll_samples,
+                target_roll,
+            );
+        }
+        let (view, aberrations) = SampledEphemeris::apparent(ephemeris, &rows)?;
         // Proper directions are already in the frame of the view: nothing to correct.
-        let kernels_correct =
-            evaluator.applies_target_corrections() && !evaluator.is_roll_dependent();
-        if target_apparent || kernels_correct {
+        let whole_grid = if target_apparent {
+            n_times <= 1 || !evaluator.needs_catalogue_targets()
+        } else {
+            evaluator.applies_target_corrections() && !evaluator.is_roll_dependent()
+        };
+        if whole_grid {
             let view = if target_apparent {
                 view
             } else {
                 view.with_target_corrections(aberrations)
             };
-            return Self::grid_geometric(
-                evaluator,
-                &view,
-                target_ras,
-                target_decs,
-                None,
-                n_roll_samples,
-                target_roll,
-            );
-        }
-        if n_targets == 0 || n_times == 0 {
-            // Nothing to correct: the kernels report the empty grid's schema.
             return Self::grid_geometric(
                 evaluator,
                 &view,
@@ -859,7 +875,13 @@ impl PyConstraint {
         if n_targets > n_times {
             // Wide: one time at a time, every target corrected for it.
             for (column, aberration) in aberrations.iter().enumerate() {
-                let correct = |(&ra, &dec): (&f64, &f64)| aberration.apply_radec_deg(ra, dec);
+                let correct = |(&ra, &dec): (&f64, &f64)| {
+                    if target_apparent {
+                        (ra, dec)
+                    } else {
+                        aberration.apply_radec_deg(ra, dec)
+                    }
+                };
                 let (ras, decs): (Vec<f64>, Vec<f64>) =
                     if should_parallelize(n_targets, PARALLEL_MIN_GRID_CELLS) {
                         target_ras
@@ -905,7 +927,13 @@ impl PyConstraint {
             for (row, (&ra, &dec)) in target_ras.iter().zip(target_decs).enumerate() {
                 let (ras, decs): (Vec<f64>, Vec<f64>) = aberrations
                     .iter()
-                    .map(|aberration| aberration.apply_radec_deg(ra, dec))
+                    .map(|aberration| {
+                        if target_apparent {
+                            (ra, dec)
+                        } else {
+                            aberration.apply_radec_deg(ra, dec)
+                        }
+                    })
                     .unzip();
                 let evaluation = evaluate_elements(
                     evaluator,

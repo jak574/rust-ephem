@@ -413,3 +413,79 @@ def test_flag_defaults_to_catalogue_targets(leo: Any) -> None:
     np.testing.assert_array_equal(default.constraint_array, explicit.constraint_array)
     for key, value in default.constraint_values.items():
         np.testing.assert_array_equal(explicit.constraint_values[key], value)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("n", [2, 7])
+def test_proper_bright_star_grid_across_times(leo: Any, mixed: bool, n: int) -> None:
+    """Both grid orientations must undo aberration separately for each time."""
+    star = re.BrightStarConstraint(stars=[(90.0, 0.0)], fov_radius=0.5)
+    constraint: Any = star | re.SunConstraint(min_angle=1) if mixed else star
+    times = sample_times(leo)
+    ras = np.linspace(90.0, 91.0, n, dtype=np.float64)
+    decs = np.zeros(n, dtype=np.float64)
+    kw = {"apparent": True, "target_apparent": True}
+    columns = [
+        run("evaluate_grid", constraint, leo, ras, decs, t, None, **kw) for t in times
+    ]
+    flags = np.array([col[0] for col in columns]).T
+    assert flags.any() and not flags.all()
+    args = (leo, ras, decs)
+    grid = constraint.evaluate_grid(*args, times=times, **kw)
+    np.testing.assert_array_equal(grid.constraint_array, flags)
+    for key, values in grid.constraint_values.items():
+        np.testing.assert_allclose(
+            values, np.stack([col[1][key] for col in columns], axis=1), atol=1e-10
+        )
+    mask = constraint.in_constraint_batch(*args, times=times, **kw)
+    np.testing.assert_array_equal(mask, flags)
+    counts = constraint.violated_count(*args, times=times, **kw)
+    np.testing.assert_array_equal(counts, flags.sum(axis=1))
+    windows = constraint.visibility_windows(*args, times=times, **kw)
+    batch = constraint.evaluate_batch(*args, times=times, **kw)
+    for i, row in enumerate(flags):
+        single = constraint.evaluate(leo, ras[i], decs[i], times=times, **kw)
+        np.testing.assert_array_equal(single.constraint_array, row)
+        np.testing.assert_array_equal(batch[i].constraint_array, row)
+        visible = np.zeros(len(times), dtype=bool)
+        for first, last in windows[i]:
+            visible[first : last + 1] = True
+        np.testing.assert_array_equal(visible, ~row)
+
+
+def test_proper_track_preserves_per_sample_rolls(leo: Any) -> None:
+    times = list(leo.timestamp[:6])
+    ra, dec = targets(len(times))
+    seen_ra, seen_dec = proper(leo, ra, dec, times)
+    rolls = [None, 0.0, 80.0, None, 155.0, 277.0]
+    options: dict[str, Any] = {
+        "times": times,
+        "target_rolls": rolls,
+        "n_roll_samples": 7,
+        "apparent": True,
+    }
+    expected = SOLAR_ROLL.evaluate_elementwise(leo, ra, dec, **options)
+    track = SOLAR_ROLL.evaluate_moving_body(
+        leo, seen_ra, seen_dec, target_apparent=True, **options
+    )
+    np.testing.assert_array_equal(track.constraint_array, expected.constraint_array)
+
+
+@pytest.mark.parametrize(("n_targets", "n_times"), [(0, 3), (2, 0), (0, 0)])
+@pytest.mark.parametrize("target_apparent", [False, True])
+def test_empty_bright_star_grid_preserves_schema(
+    leo: Any, n_targets: int, n_times: int, target_apparent: bool
+) -> None:
+    star = re.BrightStarConstraint(stars=[(90.0, 0.0)], fov_radius=0.5)
+    constraint = star | re.SunConstraint(min_angle=1)
+    args = (leo, *targets(n_targets))
+    times = list(leo.timestamp[:n_times])
+    reference = constraint.evaluate_grid(*args, times=times)
+    result = constraint.evaluate_grid(
+        *args, times=times, apparent=True, target_apparent=target_apparent
+    )
+    assert result.constraint_array.shape == (n_targets, n_times)
+    assert result.constraint_values.keys() == reference.constraint_values.keys()
+    assert all(
+        v.shape == (n_targets, n_times) for v in result.constraint_values.values()
+    )

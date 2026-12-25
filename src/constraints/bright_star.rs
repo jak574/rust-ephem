@@ -578,6 +578,10 @@ impl ConstraintEvaluator for BrightStarEvaluator {
         self.format_name_at_roll(target_roll)
     }
 
+    fn needs_catalogue_targets(&self) -> bool {
+        true
+    }
+
     /// Catalogue targets are what this leaf evaluates (see `catalogue_targets`),
     /// so a view that leaves target corrections to the kernels needs none here.
     fn applies_target_corrections(&self) -> bool {
