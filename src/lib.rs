@@ -1,6 +1,7 @@
 // Module declarations
 mod constraints;
 mod ephemeris;
+mod geometry;
 mod utils;
 
 // Re-export public API from ephemeris
@@ -197,6 +198,18 @@ fn get_tai_utc_offset(py_datetime: &Bound<'_, pyo3::types::PyDateTime>) -> PyRes
 }
 
 #[pyfunction]
+fn get_tt_utc_offset(py_datetime: &Bound<'_, PyAny>) -> PyResult<f64> {
+    let dt = utils::time_utils::python_datetime_to_utc(py_datetime)?;
+    Ok(utils::time_utils::get_tt_utc_offset(&dt))
+}
+
+#[pyfunction]
+fn julian_epoch(py_datetime: &Bound<'_, PyAny>) -> PyResult<f64> {
+    let dt = utils::time_utils::python_datetime_to_utc(py_datetime)?;
+    Ok(utils::time_utils::julian_epoch(&dt))
+}
+
+#[pyfunction]
 fn get_ut1_utc_offset(py_datetime: &Bound<'_, pyo3::types::PyDateTime>) -> PyResult<f64> {
     let dt = pydatetime_to_chrono(py_datetime)?;
     Ok(utils::ut1_provider::get_ut1_utc_offset(&dt))
@@ -349,6 +362,14 @@ fn fetch_tle(
 
 #[pymodule]
 fn _rust_ephem(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(geometry::radec_to_unit_vector, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::unit_vector_to_radec, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::angular_separation, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::position_angle, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::attitude_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::attitude_from_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::instrument_attitude, m)?)?;
+    m.add_function(wrap_pyfunction!(geometry::_mounting_angles, m)?)?;
     m.add_class::<TLEEphemeris>()?;
     m.add_class::<SPICEEphemeris>()?;
     m.add_class::<OEMEphemeris>()?;
@@ -369,6 +390,8 @@ fn _rust_ephem(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ensure_planetary_ephemeris, m)?)?;
     m.add_function(wrap_pyfunction!(is_planetary_ephemeris_initialized, m)?)?;
     m.add_function(wrap_pyfunction!(get_tai_utc_offset, m)?)?;
+    m.add_function(wrap_pyfunction!(get_tt_utc_offset, m)?)?;
+    m.add_function(wrap_pyfunction!(julian_epoch, m)?)?;
     m.add_function(wrap_pyfunction!(get_ut1_utc_offset, m)?)?;
     m.add_function(wrap_pyfunction!(is_ut1_available, m)?)?;
     m.add_function(wrap_pyfunction!(init_ut1_provider, m)?)?;

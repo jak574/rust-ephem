@@ -1,34 +1,37 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
-
 name: Python Lint
+
 permissions:
   contents: read
 
 on:
   push:
-    branches: ["main"]
-    paths: ["*.py"]
+    branches: [main, master]
   pull_request:
-    branches: ["main"]
-    paths: ["*.py"]
+    branches: [main, master]
 
 jobs:
   lint:
     name: Lint
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Check for Lint
-        uses: astral-sh/ruff-action@v4
+      - uses: astral-sh/ruff-action@v4.1.0
+        with:
+          args: check --extend-select I
 
   formatting:
     name: Formatting
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Check Formatting
-        uses: astral-sh/ruff-action@v4
+      - uses: astral-sh/ruff-action@v4.1.0
         with:
           args: format --check
+
+  mypy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - name: Run mypy
+        run: bash scripts/mypy.sh

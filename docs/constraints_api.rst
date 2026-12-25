@@ -3233,6 +3233,33 @@ take a ``datetime`` only.
    :returns: BoresightOffsetConstraint wrapping this constraint
    :rtype: BoresightOffsetConstraint
 
+.. py:classmethod:: BoresightOffsetConstraint.from_matrix(constraint, matrix, *, roll_reference="north")
+
+   Wrap a constraint for an instrument whose mounting is known as a rotation matrix.
+
+   The columns of ``matrix`` are the instrument's +X (its boresight), +Y and +Z
+   axes in the spacecraft body frame. For a spacecraft attitude
+   ``(ra, dec, roll)`` the wrapped constraint is evaluated at the instrument
+   attitude ``attitude_from_matrix(attitude_matrix(ra, dec, roll) @ matrix)``.
+   The matrix is decomposed as yaw about +Z, pitch about the yawed +Y and a
+   twist about the instrument boresight, with ``roll_deg`` left at zero.
+
+   .. code-block:: python
+
+      import numpy as np
+      from rust_ephem import BoresightOffsetConstraint, SunConstraint
+
+      # Instrument boresight along body +Y, instrument +Y along body -X
+      mounting = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+      offset = BoresightOffsetConstraint.from_matrix(SunConstraint(min_angle=45), mounting)
+
+   :param constraint: Constraint evaluated at the instrument attitude
+   :param matrix: 3x3 rotation matrix from the instrument frame to the body frame
+   :param str roll_reference: Roll-zero reference axis, ``"north"`` (default) or ``"sun"``
+   :returns: The equivalent boresight offset
+   :rtype: BoresightOffsetConstraint
+   :raises ValueError: If ``matrix`` is not a 3x3 rotation matrix
+
 .. py:method:: and_(other)
 
    Combine this constraint with another using logical AND.
@@ -3606,10 +3633,10 @@ Limits of the option:
 * ``route_around(apparent=True)`` routes in the apparent sky and returns the
   waypoint in catalogue (ICRS) coordinates, like its inputs.
 * ``evaluate_moving_body(body=..., apparent=True)`` places the body where its
-  light arrives from and returns those apparent ``ras`` / ``decs``. It needs
-  the body in a SPICE kernel and cannot be combined with ``use_horizons``. A
-  supplied ``target_ras`` / ``target_decs`` track is corrected for deflection
-  and aberration only, so it should already allow for light time.
+  light arrives from and returns those apparent ``ras`` / ``decs``. With
+  ``use_horizons=True`` a body the SPICE kernel lacks is solved from JPL
+  Horizons. A supplied ``target_ras`` / ``target_decs`` track is corrected for
+  deflection and aberration only, so it should already allow for light time.
 * ``roll_range()`` keeps the geometric convention.
 
 .. _visibility-window-cause:
@@ -3856,6 +3883,10 @@ Time window when the observation target is not constrained (visible).
 
    * ``target_ras``/``target_decs`` must have the same length as ephemeris timestamps.
    * When ``body`` is set, timestamps come from the ephemeris.
+   * Roll follows ``evaluate_elementwise()``: with no roll, a roll-dependent constraint sweeps
+     ``n_roll_samples`` rolls at each sample, which is violated only if it is violated at every roll.
+     ``target_roll`` holds one roll over the whole track; ``target_rolls`` gives one roll per sample
+     (per ephemeris timestamp with ``body``), ``None`` entries being swept.
    * Body positions use the planetary ephemeris kernel (default ``de440s.bsp``). To override for a specific
      body lookup, call ``ephemeris.get_body(body, spice_kernel="path_or_url", use_horizons=True)`` (local file or URL). Downloads
      are cached under ``~/.cache/rust_ephem``; reuse the cached path to avoid re-fetching.

@@ -59,15 +59,19 @@ pub fn cross_product(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Convert an arbitrary direction to ICRS RA/Dec degrees. Normalize first so
-/// small interpolation errors do not alter declination. A zero vector maps to
-/// (0, 0), matching normalize_vector's guarded zero-vector convention.
+/// Convert a direction to RA/Dec in degrees. Using atan2 avoids normalisation
+/// and retains precision near the poles. At an exact pole choose RA zero.
 pub fn vector_to_radec(v: &[f64; 3]) -> (f64, f64) {
-    let unit = normalize_vector(v);
-    let ra = unit[1].atan2(unit[0]).to_degrees().rem_euclid(360.0);
+    let [x, y, z] = *v;
+    let equatorial = x.hypot(y);
+    let ra = y.atan2(x).to_degrees().rem_euclid(360.0);
     (
-        if ra >= 360.0 { 0.0 } else { ra },
-        unit[2].clamp(-1.0, 1.0).asin().to_degrees(),
+        if equatorial == 0.0 || ra >= 360.0 {
+            0.0
+        } else {
+            ra
+        },
+        z.atan2(equatorial).to_degrees(),
     )
 }
 
@@ -165,20 +169,23 @@ pub fn radec_to_unit_vectors_batch(ras_deg: &[f64], decs_deg: &[f64]) -> Array2<
         "RA and Dec arrays must have same length"
     );
 
-    let n = ras_deg.len();
-    let mut result = Array2::<f64>::zeros((n, 3));
+    use rayon::prelude::*;
 
-    for (i, (&ra, &dec)) in ras_deg.iter().zip(decs_deg.iter()).enumerate() {
-        let ra_rad = ra.to_radians();
-        let dec_rad = dec.to_radians();
-        let cos_dec = dec_rad.cos();
-
-        result[[i, 0]] = cos_dec * ra_rad.cos();
-        result[[i, 1]] = cos_dec * ra_rad.sin();
-        result[[i, 2]] = dec_rad.sin();
-    }
-
-    result
+    // Keep the original double-precision directions for CPU refinement.
+    // Converting a full sky serially can cost more than the mask dispatch.
+    let direction = |(&ra, &dec): (&f64, &f64)| radec_to_unit_vector(ra, dec);
+    let rows: Vec<_> = if crate::utils::parallel::should_parallelize(ras_deg.len(), 16_384) {
+        ras_deg
+            .par_iter()
+            .zip(decs_deg)
+            .with_min_len(1024)
+            .map(direction)
+            .collect()
+    } else {
+        ras_deg.iter().zip(decs_deg).map(direction).collect()
+    };
+    Array2::from_shape_vec((rows.len(), 3), rows.into_flattened())
+        .expect("three components per target")
 }
 
 /// Convert multiple unit vectors to RA/Dec coordinates (vectorized)
@@ -241,7 +248,6 @@ pub fn unit_vectors_to_radec_batch(unit_vectors: &Array2<f64>) -> (Vec<f64>, Vec
 ///
 /// Rotation order is yaw (Z), pitch (Y), roll (X):
 /// `R = Rz(yaw) * Ry(pitch) * Rx(roll)`.
-#[allow(dead_code)]
 pub fn euler_zyx_rotation_matrix(roll_deg: f64, pitch_deg: f64, yaw_deg: f64) -> [[f64; 3]; 3] {
     let roll = roll_deg.to_radians();
     let pitch = pitch_deg.to_radians();
